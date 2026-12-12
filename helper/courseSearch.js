@@ -132,7 +132,10 @@ function extractRegistrationCode(row, cells, courseCode) {
  */
 // [DỄ SAI] Chỉ lấy phần lịch tuần định kỳ (cắt trước "Xem Lịch Học Bổ Sung" / "Tuần hủy")
 // để tránh nhận nhầm ngày học bù/tuần nghỉ làm trùng lịch cố định.
-export function parseScheduleSessions(scheduleText) {
+export function parseScheduleSessions(scheduleText, weeks = "") {
+  // DTU displays inclusive ranges such as 21--30. Unknown weeks still block overlapping hours.
+  const range = weeks.trim().match(/^(\d{1,2})(?:\s*[-–—]{1,2}\s*(\d{1,2}))?$/);
+  const first = Number(range?.[1]), last = Number(range?.[2] ?? first);
   // Only the recurring weekly schedule belongs in a conflict check.
   // Extra-class dates and cancelled weeks are annotations, not weekly meetings.
   const normalized = (scheduleText || "")
@@ -156,6 +159,7 @@ export function parseScheduleSessions(scheduleText) {
       if (endMin > startMin) {
         sessions.push({
           day: currentDay,
+          ...(first > 0 && first <= last ? { first, last } : {}),
           startMin,
           endMin,
           raw: `${currentDayStr}: ${m[2].padStart(2, "0")}:${m[3]}-${m[4].padStart(2, "0")}:${m[5]}`,
@@ -178,6 +182,7 @@ export function hasScheduleConflict(sessionsA, sessionsB) {
   for (const a of sessionsA) {
     for (const b of sessionsB) {
       if (a.day === b.day && a.startMin < b.endMin && b.startMin < a.endMin) {
+        if (a.last < b.first || b.last < a.first) continue;
         return true;
       }
     }
@@ -201,7 +206,7 @@ function sectionKey(className) {
 function uniqueClasses(classes) {
   const seen = new Set();
   return classes.filter((cls) => {
-    const key = cls.regCode || `${cls.className}|${cls.type}|${cls.scheduleText}`;
+    const key = cls.regCode ? `${cls.regCode}|${cls.type}` : `${cls.className}|${cls.type}|${cls.scheduleText}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -216,8 +221,9 @@ function buildCourseOptions(courseResult) {
   const lectures = classes.filter((cls) => /^LEC$/i.test(cls.type));
   const labs = classes.filter((cls) => /^(LAB|PRACTICE|THỰC HÀNH)$/i.test(cls.type));
   if (lectures.length && labs.length) {
+    const openLabs = uniqueClasses(labs.filter(isOpenClass));
     return uniqueClasses(lectures.filter(isOpenClass)).flatMap((lecture) =>
-      uniqueClasses(labs.filter(isOpenClass)).filter((lab) =>
+      openLabs.filter((lab) =>
         sectionKey(lab.className) === sectionKey(lecture.className) &&
         !hasScheduleConflict(lecture.sessions || [], lab.sessions || []))
         .map((lab) => [
@@ -243,14 +249,12 @@ export function registrationChoices(result) {
   });
 }
 
-export function sameSchedule(sessionsA, sessionsB) {
-  if (!sessionsA?.length || !sessionsB?.length) return false;
-  const key = (list) =>
-    [...list]
-      .map((s) => `${s.day}:${s.startMin}-${s.endMin}`)
-      .sort()
-      .join("|");
-  return key(sessionsA) === key(sessionsB);
+function scheduleKey(sessions) {
+  return sessions.map(s => `${s.day}:${s.startMin}-${s.endMin}@${s.first ?? ""}-${s.last ?? ""}`).sort().join("|");
+}
+
+export function sameSchedule(a, b) {
+  return !!a?.length && !!b?.length && scheduleKey(a) === scheduleKey(b);
 }
 
 export function allowedBackup(item, choice, queue) {
@@ -262,12 +266,33 @@ export function allowedBackup(item, choice, queue) {
       (other.fromTxt || !!other.sessions?.length)
     ));
   }
-  return sameSubject(choice.subject, item.subject) &&
-    !!item.sessions?.length && !!choice.sessions?.length &&
-    queue.every(other => other === item || (
-      other.code !== choice.code && !sameSubject(other.subject, choice.subject) &&
-      other.sessions?.length && !hasScheduleConflict(other.sessions, choice.sessions)
-    ));
+  return !backupBlockReason(item, choice, queue);
+}
+
+function backupBlockReason(item, choice, queue) {
+  if (!sameSubject(choice.subject, item.subject)) return "khác môn";
+  if (!item.sessions?.length || !choice.sessions?.length) return "thiếu lịch học";
+  for (const other of queue) {
+    if (other === item) continue;
+    if (other.code === choice.code || sameSubject(other.subject, choice.subject)) return "đã có trong lịch";
+    const name = other.subject || other.code;
+    if (!other.sessions?.length) return `thiếu lịch ${name}`;
+    if (hasScheduleConflict(other.sessions, choice.sessions)) return `trùng lịch ${name}`;
+  }
+  return "";
+}
+
+// Equivalent options occupy the same time. Keep the best complete registration for search only.
+function scheduleOptions(course) {
+  const best = new Map();
+  for (const option of buildCourseOptions(course)) {
+    const code = option[0].regCode;
+    const complete = code && option.every(c => c.regCode === code && c.sessions?.length);
+    const key = complete ? scheduleKey(option.flatMap(c => c.sessions)) : option;
+    const slots = Math.min(...option.map(c => c.slotsLeft));
+    if (!best.has(key) || slots > best.get(key).slots) best.set(key, { option, slots });
+  }
+  return [...best.values()].map(entry => entry.option).sort(compareOptions);
 }
 
 function compareOptions(a, b) {
@@ -305,6 +330,12 @@ export async function fetchCourseSemesters(yearId) {
     .filter((o) => o.id && o.id !== "0");
 }
 
+export function parseCredits(value) {
+  // CS 464: "3 (2 LEC + 1 LAB)" — the leading number is already the course total.
+  const match = cleanText(value).match(/^(\d+(?:[.,]\d+)?)\s*(?:\(.*\))?$/);
+  return match ? Number(match[1].replace(",", ".")) : null;
+}
+
 export async function fetchClassesForCourse(rawCourseCode, semesterId) {
   const { discipline, keyword1, display } = splitCourseCode(rawCourseCode);
   if (!discipline) {
@@ -336,6 +367,8 @@ export async function fetchClassesForCourse(rawCourseCode, semesterId) {
   }
 
   const classDoc = parseHtml(await classRes.text());
+  const label = [...classDoc.querySelectorAll("span.title")].find(el => /Số\s+ĐVHT\s*:/iu.test(el.textContent));
+  const credits = parseCredits(label?.closest("td")?.nextElementSibling?.textContent);
   const rows = findClassRows(classDoc);
 
   const classes = [];
@@ -369,7 +402,7 @@ export async function fetchClassesForCourse(rawCourseCode, semesterId) {
       regDeadline,
       weeks,
       scheduleText,
-      sessions: parseScheduleSessions(scheduleText),
+      sessions: parseScheduleSessions(scheduleText, weeks),
       room,
       campus,
       lecturer,
@@ -377,12 +410,30 @@ export async function fetchClassesForCourse(rawCourseCode, semesterId) {
     });
   }
 
-  return { courseCode: display, classes };
+  return { courseCode: display, credits, classes };
 }
 
-// [DỄ SAI] Một môn LEC+LAB đẩy 2 phần tử vào `chosen` nhưng chỉ tính là 1 môn.
-// Phải đếm theo `chosenCourseCount` / `bestCourseCount` (số môn), TUYỆT ĐỐI không so `chosen.length === pools.length`
-// vì sẽ làm DFS dừng sớm khi mới xếp đủ số lớp bằng số môn nhưng vẫn còn môn bị bỏ sót.
+const creditLimit = hasPE => hasPE ? 20 : 19;
+
+function isPhysicalEducation(course) {
+  const code = subjectKey(course.courseCode);
+  return course.credits === 1 && /^ES\d+$/.test(code) && code !== "ES100";
+}
+
+export function creditSummary(courses) {
+  const unique = [...new Map(courses.map(c => [subjectKey(c.courseCode), c])).values()];
+  const peCount = unique.filter(isPhysicalEducation).length;
+  return {
+    total: unique.reduce((sum, c) => sum + c.credits, 0),
+    peCount,
+    limit: creditLimit(peCount === 1),
+  };
+}
+
+function canAddCourse(pool, total, hasPE) {
+  return !(hasPE && pool.pe) && total + pool.credits <= creditLimit(hasPE || pool.pe);
+}
+
 export function findValidSchedules(courseResults) {
   const bySubject = new Map();
   for (const course of courseResults) {
@@ -392,58 +443,66 @@ export function findValidSchedules(courseResults) {
     else bySubject.set(key, { ...course, classes: [...course.classes] });
   }
   courseResults = [...bySubject.values()];
-  const pools = courseResults.map((course) => ({
+  const pools = courseResults.map((course, index) => ({
+    index,
     courseCode: course.courseCode,
-    options: buildCourseOptions(course).sort(compareOptions),
+    credits: course.credits,
+    pe: isPhysicalEducation(course),
+    options: (Number.isFinite(course.credits) && course.credits >= 0 ? scheduleOptions(course) : []).map(classes => {
+      const sessions = classes.flatMap(cls => cls.sessions || []);
+      return { classes: classes.map(cls => ({ ...cls, credits: course.credits })),
+        sessions, last: Math.max(0, ...sessions.map(s => s.day)) };
+    }),
   }));
   let best = [];
   let bestCourseCount = 0;
-  let bestRanks = [];
+
   const chosen = [];
   const occupied = [];
-  const maxPossibleCourses = pools.filter(pool => pool.options.length > 0).length;
-  let foundCompleteSchedule = false;
-
-  function isBetter(ranks, courseCount) {
-    if (courseCount !== bestCourseCount) return courseCount > bestCourseCount;
-    for (let i = 0; i < ranks.length; i++) {
-      if (ranks[i] !== bestRanks[i]) return ranks[i] < bestRanks[i];
+  // Cheapest remaining subjects give an upper bound even before checking times.
+  const available = pools.filter(p => p.options.length).sort((a, b) => a.credits - b.credits || b.pe - a.pe);
+  function capacity(i, total, hasPE, lastDay) {
+    let count = 0;
+    for (const pool of available) {
+      if (pool.index < i || !pool.options.some(o => o.last <= lastDay)) continue;
+      if (!canAddCourse(pool, total, hasPE)) continue;
+      hasPE ||= pool.pe;
+      total += pool.credits;
+      count++;
     }
-    return false;
+    return count;
   }
+  const target = capacity(0, 0, false, 8);
 
-  function search(courseIndex, ranks, chosenCourseCount) {
-    // DFS visits earlier courses/sections first, so the first complete path is the preferred one.
-    if (foundCompleteSchedule) return;
-    if (chosenCourseCount + pools.length - courseIndex < bestCourseCount) return;
-    if (courseIndex === pools.length) {
-      if (isBetter(ranks, chosenCourseCount)) {
-        best = [...chosen];
-        bestCourseCount = chosenCourseCount;
-        bestRanks = [...ranks];
-        foundCompleteSchedule = bestCourseCount === maxPossibleCourses;
+  // Count one subject per choice, including a paired lecture and lab.
+  function search(i, count, total, hasPE, lastDay) {
+    if (count > bestCourseCount && (count === target || lastDay === 8)) {
+      best = [...chosen];
+      bestCourseCount = count;
+    }
+    const needed = lastDay === 8 ? bestCourseCount + 1 : target;
+    if (bestCourseCount === target || count + capacity(i, total, hasPE, lastDay) < needed) return;
+    const pool = pools[i];
+    const nextTotal = total + pool.credits;
+    const nextPE = hasPE || pool.pe;
+    if (canAddCourse(pool, total, hasPE)) {
+      for (const { classes, sessions, last } of pool.options) {
+        if (last > lastDay || hasScheduleConflict(occupied, sessions)) continue;
+        chosen.push(...classes);
+        occupied.push(...sessions);
+        search(i + 1, count + 1, nextTotal, nextPE, lastDay);
+        occupied.length -= sessions.length;
+        chosen.length -= classes.length;
+        if (bestCourseCount === target) return;
       }
-      return;
     }
-
-    const options = pools[courseIndex].options;
-    for (let rank = 0; rank < options.length; rank++) {
-      const option = options[rank];
-      const sessions = option.flatMap((cls) => cls.sessions || []);
-      if (hasScheduleConflict(occupied, sessions)) continue;
-      const previousLength = occupied.length;
-      chosen.push(...option);
-      occupied.push(...sessions);
-      search(courseIndex + 1, [...ranks, rank], chosenCourseCount + 1);
-      occupied.length = previousLength;
-      chosen.length -= option.length;
-    }
-
-    // A missing/unavailable subject must not prevent scheduling the remaining subjects.
-    search(courseIndex + 1, [...ranks, Number.MAX_SAFE_INTEGER], chosenCourseCount);
+    search(i + 1, count, total, hasPE, lastDay);
   }
 
-  search(0, [], 0);
+  for (const lastDay of [6, 7, 8]) {
+    if (bestCourseCount === target) break;
+    search(0, 0, 0, false, lastDay);
+  }
   // [LƯU Ý] Dùng key `courseCode|className|type` vì cặp LEC+LAB sau khi ghép sẽ dùng chung 1 regCode.
   const chosenByClassKey = new Map(
     best.map((cls) => [`${cls.courseCode}|${cls.className}|${cls.type}`, cls])
@@ -567,7 +626,7 @@ export function parseRegistrationTxt(text) {
  * Finds a higher-slot backup option for low-slot classes in a scheduled combo,
  * prioritizing options with the exact same weekly schedule first.
  */
-export function findBackupsForCombo(combo, courseResults = [], lowSlotThreshold = 5) {
+export function findBackupsForCombo(combo, courseResults = [], lowSlotThreshold = 5, reasons = null) {
   const backups = new Map();
   if (!combo?.length || !courseResults?.length) return backups;
 
@@ -593,10 +652,19 @@ export function findBackupsForCombo(combo, courseResults = [], lowSlotThreshold 
   for (const item of queueItems) {
     if (!Number.isFinite(item.slots) || item.slots > lowSlotThreshold) continue;
     const courseResult = courseResults.find((r) => sameSubject(r.courseCode, item.subject));
-    if (!courseResult) continue;
-
+    if (!courseResult) {
+      reasons?.set(item.code, "thiếu dữ liệu tra cứu môn");
+      continue;
+    }
+    const rejected = new Set();
     const candidates = registrationChoices(courseResult)
-      .filter((choice) => choice.slots > item.slots && allowedBackup(item, choice, queueItems))
+      .filter(choice => {
+        if (choice.code === item.code) return false;
+        const reason = choice.slots <= item.slots ? `số chỗ không vượt quá ${item.slots}`
+          : backupBlockReason(item, choice, queueItems);
+        if (reason) rejected.add(reason);
+        return !reason;
+      })
       .sort((a, b) => {
         const sameA = sameSchedule(item.sessions, a.sessions) ? 1 : 0;
         const sameB = sameSchedule(item.sessions, b.sessions) ? 1 : 0;
@@ -609,6 +677,12 @@ export function findBackupsForCombo(combo, courseResults = [], lowSlotThreshold 
         ...best,
         sameTime: sameSchedule(item.sessions, best.sessions),
       });
+    } else if (reasons) {
+      const others = courseResult.classes.filter(c => c.regCode && c.regCode !== item.code);
+      if (others.some(c => c.slotsLeft === 0)) rejected.add("có lớp đã hết chỗ");
+      reasons.set(item.code, [...rejected].join("; ") || (others.length
+        ? "không có phương án đăng ký hợp lệ từ các lớp còn lại"
+        : "không tìm thấy mã đăng ký khác"));
     }
   }
 
@@ -624,6 +698,7 @@ export function buildExcelExport(combinations, backups = new Map()) {
   const formatClassCell = (c) => [
     c.courseName || c.courseCode,
     `Lớp học: ${c.className}`,
+    ...(c.weeks ? [`Tuần: ${c.weeks}`] : []),
     `Phòng: ${c.room || "Chưa có"}`,
     `Cơ sở: ${c.campus || "Chưa có"}`,
     `Hình thức: ${c.type || "Chưa rõ"}`,
@@ -682,7 +757,8 @@ export function buildExcelExport(combinations, backups = new Map()) {
   const noteRows = [];
   if (combo.length) {
     noteRows.push([]);
-    noteRows.push(["Ghi chú:"]);
+    const { total, limit } = creditSummary(combo);
+    noteRows.push([`Tổng tín chỉ: ${total}/${limit}`]);
     const plan = registrationPlan(combo);
     const printedBackups = new Set();
     for (const c of combo) {

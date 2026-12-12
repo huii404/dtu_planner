@@ -4,6 +4,7 @@ import {
   fetchClassesForCourse,
   subjectKey,
   findValidSchedules,
+  creditSummary,
   buildExcelExport,
   registrationPlan,
   buildTxtExport,
@@ -192,7 +193,7 @@ function buildScheduleGrid(combo) {
           const metaLine = document.createElement("div");
           metaLine.className = "xy-slot-meta";
           const roomPart = cls.room ? ` · ${cls.room}` : "";
-          metaLine.textContent = `Còn ${cls.slotsLeft ?? "?"}${roomPart}`;
+          metaLine.textContent = `Còn ${cls.slotsLeft ?? "?"}${roomPart}` + (cls.weeks ? ` · Tuần ${cls.weeks}` : "");
 
           item.append(top, regLine, metaLine);
           td.appendChild(item);
@@ -228,24 +229,19 @@ function renderScheduleResults(courseResults, combinations, emptyCourses, onUseC
   const resultsEl = el("cs-results");
   resultsEl.innerHTML = "";
 
-  if (emptyCourses.length > 0) {
-    const missingResults = courseResults
-      .filter((course) => course.classes.length === 0)
-      .map((course) => course.courseCode);
-    const conflicts = emptyCourses.filter((code) => !missingResults.includes(code));
-    const reasons = [];
-    if (missingResults.length) reasons.push(`không tìm thấy lớp: ${missingResults.join(", ")}`);
-    if (conflicts.length) {
-      reasons.push(
-        `không xếp được do hết chỗ, thiếu lịch hoặc xung đột giờ: ${conflicts.join(", ")}`
-      );
-    }
-    summaryEl.textContent = `Đã xếp được ${courseResults.length - emptyCourses.length}/${courseResults.length} môn.${reasons.length ? ` ${reasons.join("; ")}.` : ""}`;
-  } else if (combinations.length === 0) {
-    summaryEl.textContent = "Các môn đều bị trùng giờ nhau, không tạo được tổ hợp hợp lệ.";
-  } else {
-    summaryEl.textContent = `Lịch chính: xếp đủ ${courseResults.length} môn, gồm ${combinations[0]?.length || 0} lớp (tính cả LEC/LAB).`;
+  const combo = combinations[0] || [];
+  const { total, limit } = creditSummary(combo);
+  const summary = [`Đã xếp ${courseResults.length - emptyCourses.length}/${courseResults.length} môn · ${total}/${limit} tín chỉ`];
+  for (const course of courseResults.filter(c => emptyCourses.includes(c.courseCode))) {
+    const next = creditSummary([...combo, course]);
+    const reason = !course.classes.length ? "không tìm thấy lớp"
+      : !Number.isFinite(course.credits) ? "chưa xác định số tín chỉ"
+      : next.peCount > 1 ? "chỉ xếp tối đa một môn thể dục"
+      : next.total > next.limit ? `thêm vào sẽ vượt ${next.limit} tín chỉ`
+      : "không có lớp phù hợp với lịch";
+    summary.push(`${course.courseCode} — ${reason}`);
   }
+  summaryEl.textContent = summary.join(" · ");
 
   combinations.forEach((combo, idx) => {
     const card = document.createElement("div");
@@ -263,7 +259,7 @@ function renderScheduleResults(courseResults, combinations, emptyCourses, onUseC
     useBtn.style.padding = "3px 8px";
     useBtn.style.fontSize = "11px";
     useBtn.textContent = "Nạp vào Đăng ký";
-    const { plan, txt, backups } = toolsState.exports;
+    const { plan, txt, backups, reasons } = toolsState.exports;
     useBtn.disabled = !txt;
     useBtn.addEventListener("click", () => onUseCombo(plan, idx));
 
@@ -274,9 +270,10 @@ function renderScheduleResults(courseResults, combinations, emptyCourses, onUseC
     priority.textContent = txt
       ? ["Ưu tiên ít chỗ trước · @ = chỗ còn lúc tra cứu",
         ...plan.map((row, i) => {
-          const base = `${i + 1}. ${row.subject} · ${row.code} @${row.slots}`;
+          const credits = combo.find(cls => cls.regCode === row.code).credits;
+          const base = `${i + 1}. ${row.subject} · ${credits} TC · ${row.code} @${row.slots}`;
           const backup = backups?.get(row.code);
-          if (!backup) return base;
+          if (!backup) return reasons.has(row.code) ? `${base}\n   ↳ Không có dự phòng: ${reasons.get(row.code)}` : base;
           const sameTag = backup.sameTime ? " (cùng giờ)" : "";
           return `${base}\n   ↳ Backup${sameTag}: ${backup.label} · ${backup.code} @${backup.slots}`;
         })].join("\n")
@@ -303,9 +300,10 @@ function setExports(combinations, term, courseResults = []) {
   const subjects = new Set(combo.map(cls => cls.courseCode));
   const complete = subjects.size > 0 && subjects.size === plan.length &&
     new Set(plan.map(row => row.subject)).size === subjects.size;
-  const backups = findBackupsForCombo(combo, courseResults);
+  const reasons = new Map();
+  const backups = findBackupsForCombo(combo, courseResults, 5, reasons);
   const txt = complete ? buildTxtExport(plan, term, backups) : "";
-  toolsState.exports = { combinations, plan, txt, backups };
+  toolsState.exports = { combinations, plan, txt, backups, reasons };
   el("export-excel").disabled = !combo.length;
   el("export-both").disabled = el("export-txt").disabled = !txt;
 }
@@ -388,10 +386,8 @@ export function initToolsTab({ showBanner, clearBanner, onUseCombo }) {
       renderScheduleResults(courseResults, combinations, emptyCourses,
         (plan, idx) => onUseCombo(plan, idx, term, courseResults));
       const summary = el("cs-summary");
-      const summaryParts = [];
-      if (courseResults.length) summaryParts.push(`${courseResults.length} môn đã tra cứu`);
-      if (failed.length) summaryParts.push("Lỗi tra cứu: " + failed.join(", "));
-      summary.textContent = `Kỳ ${semesterId}` + (summaryParts.length ? " · " + summaryParts.join(" · ") : "");
+      summary.textContent = `Kỳ ${semesterId} · ${summary.textContent}`;
+      if (failed.length) summary.textContent += " · Lỗi tra cứu: " + failed.join(", ");
     } catch (err) {
       el("cs-summary").textContent = "";
       showBanner("error", err.message);

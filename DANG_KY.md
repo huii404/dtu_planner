@@ -1,6 +1,6 @@
 # Đăng ký tín chỉ cá nhân và tra cứu lỗi
 
-Cập nhật 12/12/2026. Đã gộp bản sửa từ `tests/fixed/` vào mã chính và bổ sung trang riêng, ưu tiên, dự phòng, nhật ký. Không cần chạy `tests/registration.patch`. Mã chính nằm ở thư mục chứa [manifest.json](manifest.json).
+Mã nguồn chạy trực tiếp từ thư mục chứa [manifest.json](manifest.json). Xem [cách xếp lịch và tính tín chỉ](README.md#giới-hạn-tín-chỉ).
 
 **Nút Đăng ký gửi yêu cầu thật.** Chỉ dùng khi được phép theo hướng dẫn của trường. Đối chiếu kết quả cuối trên MyDTU, nhất là khi có lỗi hoặc mất kết nối.
 
@@ -11,8 +11,16 @@ Cập nhật 12/12/2026. Đã gộp bản sửa từ `tests/fixed/` vào mã ch�
 3. Nên chọn **Mở trang riêng** trước khi nhập Captcha. Giữ cả trang riêng lẫn tab MyDTU gốc mở. Có thể đổi tab để làm việc khác. Trang riêng gửi tới đúng tab nguồn, không tự chuyển sang tab MyDTU khác. Chỉ một cửa sổ điều khiển hàng đợi tại một thời điểm trong cùng bản cài.
 4. Trong **Tiện ích**, chọn năm và kỳ tương ứng, nhập mã môn như `DS 371, ENG 337`, chọn **Tìm & Xếp lịch**, xem lịch rồi **Nạp vào Đăng ký**. Kiểm tra dòng báo môn lỗi hoặc không xếp được. Có thể nhập trực tiếp mã đăng ký lớp hoặc tệp TXT ở tab **Đăng ký**. Dòng bắt đầu bằng # là chú thích.
 5. Lớp mới từ Tiện ích hoặc TXT đã xuất được nạp theo số chỗ tăng dần. Các lớp có sẵn giữ nguyên vị trí. Chỉnh thứ tự bằng ↑ và ↓ hoặc bấm **Ít chỗ trước** để sắp toàn bộ hàng đợi, đưa mã không có số liệu xuống cuối. Với cặp LEC/LAB, số chỗ được tính theo phần còn ít chỗ hơn. Dữ liệu chỗ không cập nhật theo thời gian thực.
-6. Nếu muốn, chọn một lớp dự phòng trong danh sách của từng môn. Mặc định không tự đổi. Đọc kỹ mã lớp và giờ học. Bấm **Tải lại** để lấy ảnh, tự nhập Captcha rồi bấm **Đăng ký**. Ô số bên cạnh Captcha là số lần thử lại khi gặp lỗi mạng ở Temp, từ 0 đến 5.
+6. Nếu muốn, chọn một lớp dự phòng trong danh sách của từng môn. Kiểm tra lựa chọn tự động cho lớp còn tối đa 5 chỗ. Chọn **Không tự đổi lớp** nếu muốn tắt. Đọc kỹ mã lớp và giờ học. Bấm **Tải lại** để lấy ảnh, tự nhập Captcha rồi bấm **Đăng ký**. Ô số bên cạnh Captcha là số lần thử lại khi gặp lỗi mạng ở Temp, từ 0 đến 5.
 7. Xem tiến độ trên đầu danh sách và **Nhật ký đăng ký** phía dưới. Khi bấm lại, các lớp đã thành công được bỏ qua. Tổng kết cuối lượt chỉ tính các lớp xử lý trong lượt đó.
+
+## Kiểm tra tín chỉ trước khi nạp
+
+Trong **Tiện ích**, đọc tổng tín chỉ bên cạnh số môn đã xếp. Ví dụ **6/7 môn · 18/19 tín chỉ** nghĩa là lịch có 6 môn, tổng 18 tín chỉ. Xem lý do bỏ môn ở ngay bên cạnh. Nếu môn cần ưu tiên bị bỏ, đưa mã đó lên đầu danh sách và xếp lại. Nếu không đọc được số tín chỉ, kiểm tra **Số ĐVHT** trên trang chi tiết môn.
+
+- Mỗi lịch chỉ chọn tối đa một môn thể dục ES 1 tín chỉ (trừ ES 100). Có môn này thì giới hạn là 20, các lịch khác tối đa 19. Một cặp LEC/LAB chỉ tính một môn.
+- Ghi chú Excel hiển thị tổng tín chỉ. Số sau @ trong TXT là số chỗ còn lúc tra cứu.
+- Kiểm tra riêng các môn đã đăng ký trên MyDTU và các mã đã có trong hàng đợi. Tiện ích chỉ kiểm tra giới hạn cho từng tổ hợp mới xếp.
 
 ## Từ TXT mã môn tới Excel và TXT đăng ký
 
@@ -42,11 +50,11 @@ Bản cũ lưu danh sách chung, thiếu ràng buộc với chủ sở hữu t�
 
 ### Lớp dự phòng hoạt động khi nào?
 
-Ví dụ chọn A làm lớp chính và B dự phòng cùng môn. Khi nạp từ Tiện ích, các môn còn `<= 5` chỗ sẽ được tự động chọn sẵn một lớp dự phòng hợp lệ có nhiều chỗ hơn (ưu tiên lớp cùng giờ trước, rồi đến lớp nhiều chỗ nhất). Nếu server báo chính xác “Lớp đã đầy”, “Hết chỗ” hoặc “Lớp đã hết chỗ”, extension kiểm tra lại B với các lớp khác trong hàng đợi. Nếu hợp lệ, B thay A trong hàng đợi rồi được gửi một lần. Nhật ký giữ cả A và B. Nếu B thất bại, hệ thống khôi phục A cùng danh sách lựa chọn và giữ nguyên nhật ký thử B (hoặc chuyển sang `unknown` nếu mất kết nối để đối chiếu trên MyDTU).
+Ví dụ chọn A làm lớp chính và B dự phòng cùng môn. Khi nạp từ Tiện ích, các môn còn `<= 5` chỗ sẽ được tự động chọn sẵn một lớp dự phòng hợp lệ có nhiều chỗ hơn (ưu tiên lớp cùng giờ trước, rồi đến lớp nhiều chỗ nhất). Nếu server báo chính xác “Lớp đã đầy”, “Hết chỗ” hoặc “Lớp đã hết chỗ”, extension kiểm tra lại B với các lớp khác trong hàng đợi. Nếu hợp lệ, B thay A trong hàng đợi rồi được gửi một lần. Nhật ký giữ cả A và B. Nếu B bị từ chối, hệ thống khôi phục A và giữ nhật ký thử B. Nếu kết quả chưa rõ, hàng đợi giữ mã B để đối chiếu.
 
 - Mỗi môn có tối đa một dự phòng được chọn. Đối với dự phòng thường từ Tiện ích, cả lớp chính, lớp dự phòng và mọi lớp khác trong hàng đợi đều phải có đủ lịch tuần và không trùng giờ (so khớp mã môn chuẩn hóa qua `sameSubject`). Đối với dự phòng `(cùng giờ)` nạp từ TXT, chỉ cho phép đổi tự động khi các lớp khác trong hàng đợi đều từ TXT hoặc có đủ lịch tuần. Không tự chuyển khi hết phiên, sai Captcha, trùng lịch, phản hồi lạ hoặc mất mạng.
 - Thiếu lịch của môn khác, kể cả mã nhập tay, sẽ chặn đổi tự động. Nạp lại cùng mã từ Tiện ích để bổ sung lịch và dự phòng cho lớp chưa đăng ký. Lớp đã thành công hoặc cần đối chiếu giữ nguyên trạng thái.
-- Kiểm tra trùng giờ chỉ bao phủ lịch tuần trong hàng đợi. Không tự đọc lịch đã đăng ký ngoài danh sách, tuần chẵn/lẻ, lịch bù hay thời gian di chuyển. Lịch Excel phản ánh tổ hợp lúc tra cứu, không cập nhật theo kết quả đổi lớp.
+- Kiểm tra trùng giờ xét cả khoảng tuần trong hàng đợi nếu đọc được cả hai khoảng. Khi thiếu tuần, hai ca chồng giờ cùng ngày vẫn bị coi là trùng. Không tự đọc lịch đã đăng ký ngoài danh sách, tuần chẵn/lẻ, lịch bù hay thời gian di chuyển. Lịch Excel phản ánh tổ hợp lúc tra cứu, không cập nhật theo kết quả đổi lớp.
 
 ## Bảng tra lỗi
 
@@ -59,6 +67,7 @@ Ví dụ chọn A làm lớp chính và B dự phòng cùng môn. Khi nạp từ
 | captcha | Nhập ảnh mới và bấm lại. Các lớp chưa tới lượt vẫn chờ. Lỗi mạng khi kiểm tra Captcha không tự coi là nhập sai. |
 | temp | Bước chuẩn bị lớp không xác nhận thành công. Chưa gửi bước thêm lớp trong lần đó. Kiểm tra kết nối và phiên. Chỉ lỗi mạng hoặc timeout ở Temp mới được thử lại sau 400 ms. |
 | HTTP 429 / 503 | Dừng lô. Nếu có Retry-After hợp lệ, content script chờ tới hạn trước khi cho phép gửi tiếp trên tab đó. Không tự chạy lại. Nếu không có hạn, chờ dịch vụ phục hồi. |
+| forbidden / HTTP 403 | MyDTU từ chối quyền truy cập. Kiểm tra tài khoản và quyền đăng ký. |
 | session / chuyển về đăng nhập | Đăng nhập lại, kiểm tra sinh viên và kỳ. Nếu mất phiên sau khi gửi và hiện unknown, đối chiếu trước. |
 | rejected / full | Bị từ chối hoặc lớp đầy. Đọc thông báo tại dòng lớp. Chỉ full mới có thể chuyển dự phòng. |
 | unknown / Cần đối chiếu | Chưa biết máy chủ đã ghi nhận hay chưa. Không bấm gửi lại liên tục. Kiểm tra MyDTU rồi chọn **Đối chiếu**, nhập **1** nếu đã đăng ký, **0** nếu chắc chắn chưa đăng ký. Hủy nếu chưa xác định. Cả hàng đợi tạm dừng khi còn lớp chưa rõ. |
@@ -81,33 +90,8 @@ Mỗi dòng lớp giữ tối đa 20 lần thử trong chrome.storage.local theo
 | [helper/courseSearch.js](helper/courseSearch.js) | fetchCatalog giới hạn 12 giây. buildCourseOptions ghép LEC/LAB. registrationChoices, findBackupsForCombo, sameSchedule, sameSubject và allowedBackup tạo và kiểm tra dự phòng. findValidSchedules chọn lịch. |
 | [popup.html](popup.html), [popup.css](popup.css) | Giao diện dùng chung cho popup và trang riêng. |
 
-### Mã ngành và mã khung
+### Mã khung và kiểm thử
 
-Mã ngành tuyển sinh đại học Khoa học Máy tính của DTU là **7480101**, chuyên ngành có mã **130** theo trang tuyển sinh chính thức. Đây không phải bằng chứng rằng MyDTU dùng 7480101 hoặc 130 làm `curriculumId`/mã khung khi đăng ký tín chỉ. Không nhập hai mã đó vào giao diện đăng ký nếu MyDTU chưa xác nhận.
+Tiện ích đọc mã khung từ tham số sau mã sinh viên trong nút đăng ký trên MyDTU. Nếu không tìm thấy, mở trang có nút đăng ký và tải lại. Không thay mã khung bằng mã ngành tuyển sinh.
 
-`curriculumId` là mã nội bộ của chương trình/khung mà MyDTU yêu cầu trong payload đăng ký. README của dự án Python cùng bộ (`G:\Code\extension\mydtu-dangkytinchi\README.md`) hướng dẫn đọc tham số này từ nút **Đăng ký**: số nằm ngay sau `studentId`. Ảnh `imgs/curriculum.jpg` trong dự án đó cho thấy handler dạng `Add_Click(..., studentId, '611', ...)`; bản bundle gốc `Helper-DTU/dist/popup.bundle.js` lại hardcode `700` và có ghi chú “700 or 614”. Các ví dụ khác nhau này xác nhận đây là ID nội bộ có thể thay đổi theo hồ sơ/khung, không phải mã ngành tuyển sinh. Mã ngành Khoa học Máy tính **7480101** và mã chuyên ngành **130** không được dùng thay cho `curriculumId` nếu MyDTU chưa xác nhận. Giao diện không còn ô nhập mã này; tiện ích tự đọc từ handler đăng ký.
-
-Đã tìm ra vì sao bản nâng cấp có thể không tự nhận diện mã này: selector trước đó tìm `AddClass`/`DangKy`, nhưng ảnh hướng dẫn mã gốc cho thấy MyDTU dùng `onclick="Add_Click(...)"`. Selector đã được bổ sung để nhận đúng tên handler đó; parser lấy cặp số theo mẫu `studentId, curriculumId`. Nếu trang hiện tại không có handler/nút đăng ký để đọc thì tiện ích báo chưa đủ thông tin và chặn gửi; không dùng mã đã lưu cũ hoặc yêu cầu đoán. Dropdown ngành đã bị bỏ vì handler chỉ cung cấp số, không có tên ngành để lập danh sách đáng tin cậy.
-
-### Minh chứng dọn mã thừa
-
-Đã tìm tham chiếu trong mã chính, thư mục dist và test cục bộ trước khi xóa, loại trừ bản sao thử nghiệm và patch cũ.
-
-| Phần đã bỏ | Bằng chứng trước khi sửa |
-|---|---|
-| `buildCsvExport` trong helper/courseSearch.js | Chỉ có khai báo ở dòng 406, không có import hoặc lời gọi. Nút mang ID btn-export-csv thực tế gọi buildExcelExport ở tools.js dòng 381. Đã giữ luồng Excel và đổi ID cho đúng. |
-| `lastCourseResults` trong tools.js | Chỉ khai báo ở dòng 13 và gán ở dòng 360, không đọc. Giữ filteredCourseResults vì tests/courseSearch.test.mjs dòng 133 và 141 kiểm tra dữ liệu này. |
-| Tham số sendToTab của initToolsTab | Chỉ truyền ở popup.js dòng 565 và nhận ở tools.js dòng 301. Không dùng trong thân hàm. Giữ hàm gửi tin nhắn phục vụ đăng ký. |
-| Lọc conflicts lần hai trong renderScheduleResults | Biểu thức loại missingResults đã áp dụng cho excluded ngay phía trên, không có thay đổi dữ liệu ở giữa. |
-| .checkbox-row trong popup.css | Chỉ có khai báo CSS, không có phần tử HTML hay đoạn JS nào tạo lớp này. Giữ xy-color-0 tới xy-color-5 vì buildScheduleGrid tạo tên động. |
-
-### Tình trạng kiểm thử
-
-Trong thư mục làm việc có bộ test cục bộ, chạy PowerShell với Node.js 24.
-
-```powershell
-.\tests\check-fixed.ps1 -Main
-.\tests\check-fixed.ps1 -Snapshot
-```
-
-Lần chạy trước thay đổi giao diện mã khung, `check-fixed.ps1 -Main` thất bại: 6/26 test qua, 20 test lỗi. Chưa chạy lại sau thay đổi này; bộ test hiện có vẫn giả định người dùng nhập mã khung, nên cần cập nhật theo luồng tự nhận diện trước khi dùng làm bằng chứng xác minh. Chưa thử giao diện trên Chrome thật hoặc gửi đăng ký thật. Không suy ra tỷ lệ thành công thực tế từ các test. Khi nhận mẫu phản hồi mới, loại bỏ dữ liệu cá nhân, thêm test cho cả thông báo khẳng định lẫn phủ định trước khi sửa classifyResult.
+Xem [kiểm thử và bảo trì](README.md#kiểm-thử-và-bảo-trì) trước khi sửa logic. Khi lưu mẫu phản hồi để kiểm thử, loại bỏ dữ liệu cá nhân và kiểm tra cả thông báo khẳng định lẫn phủ định.

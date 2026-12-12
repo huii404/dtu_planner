@@ -1,6 +1,6 @@
 # So sánh 2 phiên bản: `Helper-DTU` (v1.0) vs `dtu-tchi` (v2.0.0)
 
-Tài liệu này đối chiếu chi tiết giữa mã nguồn gốc (`G:\Code\extension\Helper-DTU`) và bản nâng cấp (`g:\Code\extension\dtu-tchi`) để thuận tiện kiểm tra và khoanh vùng lỗi (debug) khi chạy thực tế trên cổng **MyDTU** (ASP.NET WebForms C#).
+Tài liệu này đối chiếu chi tiết giữa mã nguồn gốc (`Helper-DTU`) và bản nâng cấp (`dtu-tchi`) để thuận tiện kiểm tra và khoanh vùng lỗi (debug) khi chạy thực tế trên cổng **MyDTU** (ASP.NET WebForms C#).
 
 ---
 
@@ -9,14 +9,24 @@ Tài liệu này đối chiếu chi tiết giữa mã nguồn gốc (`G:\Code\ex
 | Thành phần | Bản cũ (`Helper-DTU` v1.0) | Bản nâng cấp (`dtu-tchi` v2.0.0) | Lý do thay đổi |
 | :--- | :--- | :--- | :--- |
 | **Build & Thư mục `helper/`** | `popup.js` require `./helper/index.js` nhưng thiếu source `helper/`, phải chạy qua `dist/popup.bundle.js` (Webpack + Axios + jQuery + CryptoJS). | Không cần build step. Dùng ES Modules thuần (`popup.js` + `helper/crypto.js`) và `popup.css` nội bộ. | Dễ sửa trực tiếp, không phụ thuộc CDN hay file bundle bị mất source. |
-| **`manifest.json`** | Khai báo `webRequestBlocking`, `background`, `*://*.google.com/` trong `permissions`; `host_permissions: ["<all_urls>"]`; content script chạy trên mọi trang HTTP/HTTPS. | Chuẩn MV3: `permissions: ["tabs", "storage"]`, `host_permissions: ["https://mydtu.duytan.edu.vn/*"]`, content script chỉ chạy trên `mydtu.duytan.edu.vn`. | Sửa lỗi sai chuẩn Manifest V3 và thu hẹp quyền đúng phạm vi MyDTU. |
+| **`manifest.json`** | Khai báo `webRequestBlocking`, `background`, `*://*.google.com/` trong `permissions`; `host_permissions: ["<all_urls>"]`; content script chạy trên mọi trang HTTP/HTTPS. | Chuẩn MV3: `permissions: ["tabs", "storage"]`, `host_permissions: ["https://mydtu.duytan.edu.vn/*", "https://courses.duytan.edu.vn/*"]`, content script chỉ chạy trên `mydtu.duytan.edu.vn`. | Sửa lỗi sai chuẩn Manifest V3 và thu hẹp quyền đúng phạm vi MyDTU. |
 | **`background.js`** | Dùng `chrome.webRequest.onBeforeRequest` gọi `chrome.runtime.sendMessage` dù popup chưa mở. | Chỉ giữ `onInstalled` log cơ bản. | Tránh lỗi `Receiving end does not exist` trong Service Worker MV3. |
 | **Gửi request & Cookie** | Popup dùng `axios` tự gán header `Cookie: ASP.NET_SessionId=...` (bị trình duyệt chặn vì `Cookie` là forbidden header) và hardcode `Referer` `semesterid=76&yearid=74`. | Popup gửi message sang `content-script.js`; `content-script.js` gọi `fetch(..., { credentials: "include" })` ngay trong context của trang `mydtu.duytan.edu.vn`. | Trình duyệt tự đính kèm cookie `HttpOnly` (`ASP.NET_SessionId`), `Origin` và `Referer` chuẩn của trang hiện tại. |
 | **Mã hóa AES** | Dùng `crypto-js` (`AES.encrypt` với `keySize: 128` nhưng key 32 byte UTF-8, IV `7061737323313233`). | Dùng Web Crypto API (`crypto.subtle.encrypt` `AES-CBC`, PKCS#7, key 32 byte = AES-256-CBC) trong `helper/crypto.js`. | Loại bỏ thư viện ngoài; đã kiểm chứng cho ra chuỗi Base64 giống hệt. |
-| **Tham số đăng ký** | Tự lấy `semesterid`, `yearid` từ URL; người dùng nhập `studentId`; **hardcode `curriculumId = 700`**. | Tự nhận diện Học kỳ (Kỳ 1 / Kỳ 2 / Kỳ Hè) theo ngày hiện tại (`helper/term.js`), quét `yearid`/`semesterid` từ URL hoặc link trên menu MyDTU, tự suy ra `semesterid = yearid + termOrder`, và thử đọc `studentId`/`curriculumId` từ DOM; lưu vào `chrome.storage.local`. | Không cần tự điền tay ID học kỳ và tránh lỗi sai `curriculumId` giữa các khóa/ngành. |
-| **Số lượng môn & Retry** | Chỉ chọn được **1 môn/lần** (`haveCourse = true`); không có timeout hay retry khi nghẽn mạng. | Hỗ trợ **hàng đợi nhiều môn** (cách nhau bởi dấu phẩy/khoảng trắng), gửi tuần tự từng môn, có `AbortController` timeout 10s và tùy chọn retry (0–5 lần) khi lỗi mạng. | Phù hợp đăng ký cặp Lý thuyết + Thực hành và hạn chế lỗi khi server lag. |
+| **Tham số đăng ký** | Tự lấy `semesterid`, `yearid` từ URL; người dùng nhập `studentId`; **hardcode `curriculumId = 700`**. | Tab Tiện ích gợi ý kỳ theo ngày. Tab Đăng ký ưu tiên URL rồi liên kết đăng ký cùng miền, chặn gửi nếu có nhiều kỳ không phân biệt được. Đọc mã sinh viên và mã khung từ MyDTU. Mã sinh viên nhập tay được nhớ cục bộ và có thể sửa. | Không cần tự điền tay ID học kỳ và tránh lỗi sai `curriculumId` giữa các khóa/ngành. |
+| **Số lượng môn & Retry** | Chỉ chọn được **1 môn/lần** (`haveCourse = true`); không có timeout hay retry khi nghẽn mạng. | Hỗ trợ **hàng đợi nhiều môn** (cách nhau bởi dấu phẩy/khoảng trắng), gửi tuần tự từng môn, có `AbortController` timeout 10s và tùy chọn retry (0–5 lần) cho lỗi mạng ở Temp trước khi gửi. | Phù hợp đăng ký cặp Lý thuyết + Thực hành và hạn chế lỗi khi server lag. |
 
 ---
+
+## Xếp lịch trước khi đăng ký
+
+Bản hiện tại bổ sung bước xếp lịch độc lập với hàng đợi. Xem [quy tắc tính tín chỉ](README.md#giới-hạn-tín-chỉ).
+
+1. `tools.js` chuẩn hóa mã môn, tra cứu theo kỳ và báo lỗi từng môn.
+2. `helper/courseSearch.js` đọc Số ĐVHT, chỗ trống và tuần học. Khi ghép LEC/LAB, số tín chỉ lấy từ môn, số chỗ lấy theo phần ít chỗ hơn.
+3. `findValidSchedules` duyệt từng môn theo hạn mức 19/20, xét giờ và tuần, mở rộng từ thứ 6 đến Chủ nhật nếu cần. `creditSummary` tính tổng theo mã môn duy nhất.
+4. `findBackupsForCombo` xét các lớp còn lại của cùng môn. `tools.js` hiển thị tổng tín chỉ và lý do thiếu dự phòng. Excel giữ tổng, TXT giữ mã đăng ký và số chỗ để nạp lại.
+5. `popup.js` gộp lớp được chọn vào hàng đợi. Hạn mức xếp lịch không bao gồm các mã đã có từ lần nạp khác.
 
 ## 2. Chi tiết luồng xử lý mới (để đối chiếu khi debug)
 
