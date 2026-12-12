@@ -1,0 +1,30 @@
+{
+  "name": "DTU Credit Helper",
+  "description": "Hỗ trợ đăng ký tín chỉ & xếp lịch MyDTU (MV3)",
+  "manifest_version": 3,
+  "version": "2.0.0",
+  "icons": {
+    "16": "/img/logo.png",
+    "32": "/img/logo.png",
+    "48": "/img/logo.png",
+    "128": "/img/logo.png"
+  },
+  "permissions": ["tabs", "storage"],
+  "host_permissions": [
+    "https://mydtu.duytan.edu.vn/*",
+    "https://courses.duytan.edu.vn/*"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://mydtu.duytan.edu.vn/*"],
+      "js": ["/content-script.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
+}
