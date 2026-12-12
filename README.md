@@ -31,7 +31,7 @@ Tra cứu danh sách lớp từ Courses và tạo một lịch đề xuất đã
 - `buildCourseOptions`: tạo các lựa chọn đơn hoặc cặp LEC/LAB.
 - `parseScheduleSessions`: parse giờ tuần và bỏ ghi chú lịch đặc biệt.
 - `findValidSchedules`: backtracking theo thứ tự môn, ưu tiên ngày/ca sớm và trả lịch chính cùng dữ liệu đã lọc.
-- `buildTxtExport` / `buildCsvExport`: xuất các lớp đã chọn.
+- `buildTxtExport` / `buildExcelExport`: xuất lịch đã chọn dạng văn bản hoặc Excel có định dạng, cột tự căn độ rộng và lịch sắp theo thứ.
 
 ## Tham khảo quy trình DTU
 

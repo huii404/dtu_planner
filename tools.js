@@ -4,8 +4,9 @@ import {
   fetchClassesForCourse,
   findValidSchedules,
   buildTxtExport,
-  buildCsvExport,
+  buildExcelExport,
 } from "./helper/courseSearch.js";
+import { detectTermByDate } from "./helper/term.js";
 
 const toolsState = {
   loaded: false,
@@ -37,6 +38,11 @@ async function loadSemestersForYear(yearId, showBanner) {
       opt.textContent = s.label;
       semSelect.appendChild(opt);
     }
+    const { termOrder } = detectTermByDate();
+    const termPattern =
+      termOrder === 2 ? /học\s*kỳ\s*(ii|2)\b/i : termOrder === 3 ? /hè/i : /học\s*kỳ\s*(i|1)\b/i;
+    const matched = semesters.find((s) => termPattern.test(s.label));
+    if (matched) semSelect.value = matched.id;
   } catch (err) {
     semSelect.innerHTML = `<option value="">Lỗi tải học kỳ</option>`;
     showBanner("error", err.message);
@@ -222,11 +228,13 @@ export function initToolsTab({ showBanner, clearBanner, sendToTab, onUseCombo })
   });
 
   el("btn-export-csv").addEventListener("click", () => {
-    const csv = buildCsvExport(
-      toolsState.lastCourseResults,
-      toolsState.lastCombinations
-    );
-    downloadTextFile("lich_hoc_dtu.csv", csv, "text/csv;charset=utf-8");
+    const workbook = buildExcelExport(toolsState.lastCombinations);
+    const url = URL.createObjectURL(workbook);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "lich_hoc_dtu.xlsx";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
 }

@@ -1,22 +1,22 @@
 /**
  * Infers the current DTU academic term (1, 2, or Summer) from a Date:
- * - Kỳ 1: 01/08 -> 10/12 (and late July 21/07 -> 31/07 preparing for Kỳ 1)
- * - Kỳ 2: 11/12 -> 10/05
+ * - Kỳ 1: 01/08 -> 30/11 (and late July 21/07 -> 31/07 preparing for Kỳ 1)
+ * - Kỳ 2: 01/12 -> 10/05
  * - Kỳ hè: 11/05 -> 20/07
  */
 export function detectTermByDate(date = new Date()) {
   const month = date.getMonth() + 1; // 1..12
   const day = date.getDate();
 
-  if ((month === 12 && day >= 11) || month <= 4 || (month === 5 && day <= 10)) {
-    return { termOrder: 2, label: "Học kỳ 2 (giữa T12 – đầu T5)" };
+  if (month === 12 || month <= 4 || (month === 5 && day <= 10)) {
+    return { termOrder: 2, label: "Học kỳ 2 (đầu T12 – đầu T5)" };
   }
 
   if ((month === 5 && day >= 11) || month === 6 || (month === 7 && day <= 20)) {
     return { termOrder: 3, label: "Học kỳ Hè (giữa T5 – giữa T7)" };
   }
 
-  return { termOrder: 1, label: "Học kỳ 1 (T8 – đầu T12)" };
+  return { termOrder: 1, label: "Học kỳ 1 (T8 – cuối T11)" };
 }
 
 /**

@@ -338,16 +338,31 @@ export function findValidSchedules(courseResults) {
 }
 
 export function buildTxtExport(courseResults, combinations) {
-  const lines = [];
-  lines.push("=== LỊCH CHÍNH ĐÃ LỌC (courses.duytan.edu.vn) ===");
+  const lines = ["LỊCH HỌC ĐÃ LỌC", "Nguồn: courses.duytan.edu.vn", ""];
   if (combinations.length === 0) {
     lines.push("Không tìm thấy lớp còn chỗ với dữ liệu lịch đủ để xếp.");
   } else {
-    for (const c of combinations[0]) {
-      lines.push(
-        `${c.courseCode}: ${c.className} | Mã ĐK: ${c.regCode || "[thiếu mã ĐK]"} | ${c.type} | Còn: ${c.slotsLeft ?? "không rõ"} | ${c.scheduleText}`
-      );
-    }
+    const dayNames = { 2: "Thứ 2", 3: "Thứ 3", 4: "Thứ 4", 5: "Thứ 5", 6: "Thứ 6", 7: "Thứ 7", 8: "Chủ nhật" };
+    const rows = combinations[0].flatMap((c) => {
+      const sessions = (c.sessions?.length ? [...c.sessions] : parseScheduleSessions(c.scheduleText))
+        .sort((a, b) => a.day - b.day || a.startMin - b.startMin);
+      const common = [c.courseCode, c.className, c.regCode || "(thiếu mã ĐK)", c.type, String(c.slotsLeft ?? "không rõ")];
+      if (!sessions.length) return [[...common, "Chưa có lịch", "", c.room || "", c.campus || ""]];
+      return sessions.map((s, index) => [
+        ...(index === 0 ? common : ["", "", "", "", ""]),
+        dayNames[s.day] || `Thứ ${s.day}`,
+        `${String(Math.floor(s.startMin / 60)).padStart(2, "0")}:${String(s.startMin % 60).padStart(2, "0")} - ${String(Math.floor(s.endMin / 60)).padStart(2, "0")}:${String(s.endMin % 60).padStart(2, "0")}`,
+        c.room || "", c.campus || "",
+      ]);
+    }).sort((a, b) => {
+      const order = { "Thứ 2": 2, "Thứ 3": 3, "Thứ 4": 4, "Thứ 5": 5, "Thứ 6": 6, "Thứ 7": 7, "Chủ nhật": 8 };
+      return (order[a[5]] ?? 9) - (order[b[5]] ?? 9) || a[6].localeCompare(b[6]);
+    });
+    const headers = ["Mã môn", "Lớp", "Mã ĐK", "Loại", "Còn chỗ", "Thứ", "Thời gian", "Phòng", "Địa điểm"];
+    const widths = headers.map((header, i) => Math.max(header.length, ...rows.map((row) => String(row[i] || "").length)));
+    const formatRow = (row) => row.map((value, i) => String(value || "").padEnd(widths[i])).join("  ").trimEnd();
+    lines.push(formatRow(headers), widths.map((width) => "─".repeat(width)).join("  "));
+    rows.forEach((row) => lines.push(formatRow(row)));
   }
   return lines.join("\n");
 }
@@ -373,29 +388,113 @@ export function buildCsvExport(courseResults, combinations) {
       .join(","),
   ];
 
+  const dayNames = { 2: "Thứ 2", 3: "Thứ 3", 4: "Thứ 4", 5: "Thứ 5", 6: "Thứ 6", 7: "Thứ 7", 8: "Chủ nhật" };
   combinations.forEach((combo) => {
-    for (const c of combo) {
-      rows.push(
-        [
-          "Lịch chính đã lọc",
-          "",
-          c.courseCode,
-          c.className,
-          c.regCode || "",
-          c.type,
-          c.slotsLeft,
-          c.scheduleText,
-          c.weeks,
-          c.room,
-          c.campus,
-          c.lecturer,
-        ]
-          .map(esc)
-          .join(",")
-      );
-    }
+    const expanded = combo.flatMap((c) => {
+      const sessions = (c.sessions?.length ? [...c.sessions] : parseScheduleSessions(c.scheduleText))
+        .sort((a, b) => a.day - b.day || a.startMin - b.startMin);
+      const common = ["Lịch chính đã lọc", "", c.courseCode, c.className, c.regCode || "", c.type, c.slotsLeft, "", c.weeks, c.room, c.campus, c.lecturer];
+      if (!sessions.length) return [[...common.slice(0, 7), "Chưa có lịch", ...common.slice(8)]];
+      return sessions.map((session) => [
+        ...common.slice(0, 7),
+        `${dayNames[session.day] || `Thứ ${session.day}`}: ${String(Math.floor(session.startMin / 60)).padStart(2, "0")}:${String(session.startMin % 60).padStart(2, "0")} - ${String(Math.floor(session.endMin / 60)).padStart(2, "0")}:${String(session.endMin % 60).padStart(2, "0")}`,
+        ...common.slice(8),
+      ]);
+    }).sort((a, b) => {
+      const order = { "Thứ 2": 2, "Thứ 3": 3, "Thứ 4": 4, "Thứ 5": 5, "Thứ 6": 6, "Thứ 7": 7, "Chủ nhật": 8 };
+      const day = (value) => order[String(value).match(/^(Thứ [2-7]|Chủ nhật)/)?.[0]] ?? 9;
+      const mins = (value) => { const m = String(value).match(/(\d{2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : 0; };
+      return day(a[7]) - day(b[7]) || mins(a[7]) - mins(b[7]);
+    });
+    expanded.forEach((row) => rows.push(row.map(esc).join(",")));
   });
 
   // UTF-8 BOM so Microsoft Excel displays Vietnamese accents properly
   return "\uFEFF" + rows.join("\r\n");
+}
+
+export function buildExcelExport(combinations) {
+  const escapeXml = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+  const dayNames = { 2: "Thứ 2", 3: "Thứ 3", 4: "Thứ 4", 5: "Thứ 5", 6: "Thứ 6", 7: "Thứ 7", 8: "Chủ nhật" };
+  const headers = ["Mã môn", "Tên lớp", "Mã đăng ký", "Loại hình", "Số chỗ còn", "Thứ", "Thời gian", "Tuần học", "Phòng", "Địa điểm", "Giảng viên"];
+  const rows = [headers];
+  const order = { "Thứ 2": 2, "Thứ 3": 3, "Thứ 4": 4, "Thứ 5": 5, "Thứ 6": 6, "Thứ 7": 7, "Chủ nhật": 8 };
+  combinations.forEach((combo) => {
+    combo.forEach((c) => {
+      const sessions = (c.sessions?.length ? [...c.sessions] : parseScheduleSessions(c.scheduleText)).sort((a, b) => a.day - b.day || a.startMin - b.startMin);
+      const classRows = sessions.length ? sessions.map((s) => [
+        c.courseCode, c.className, c.regCode || "", c.type, c.slotsLeft ?? "không rõ", dayNames[s.day] || `Thứ ${s.day}`,
+        `${String(Math.floor(s.startMin / 60)).padStart(2, "0")}:${String(s.startMin % 60).padStart(2, "0")} - ${String(Math.floor(s.endMin / 60)).padStart(2, "0")}:${String(s.endMin % 60).padStart(2, "0")}`,
+        c.weeks || "", c.room || "", c.campus || "", c.lecturer || "",
+      ]) : [[c.courseCode, c.className, c.regCode || "", c.type, c.slotsLeft ?? "không rõ", "Chưa có lịch", "", c.weeks || "", c.room || "", c.campus || "", c.lecturer || ""]];
+      rows.push(...classRows);
+    });
+  });
+  const weekRange = (value) => {
+    const matches = [...String(value ?? "").matchAll(/(\d+)(?:\s*-+\s*(\d+))?/g)];
+    if (!matches.length) return [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER];
+    const start = Number(matches[0][1]);
+    const end = Number(matches[matches.length - 1][2] ?? matches[matches.length - 1][1]);
+    return [start, end];
+  };
+  const dataRows = rows.slice(1).sort((a, b) => {
+    const [sa, ea] = weekRange(a[7]);
+    const [sb, eb] = weekRange(b[7]);
+    return (
+      sa - sb ||
+      ea - eb ||
+      (order[a[5]] ?? 9) - (order[b[5]] ?? 9) ||
+      String(a[6]).localeCompare(String(b[6]))
+    );
+  });
+  const allRows = [headers, ...dataRows];
+  const columnWidths = headers.map((_, col) => Math.min(48, Math.max(12, ...allRows.map((row) => [...String(row[col] ?? "")].length + 2))));
+  const cols = columnWidths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("");
+  const cell = (value, ref, header = false) => {
+    const style = header ? ' s="1"' : "";
+    if (typeof value === "number") return `<c r="${ref}"${style}><v>${value}</v></c>`;
+    return `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`;
+  };
+  const sheetRows = allRows.map((row, ri) => {
+    const number = ri + 1;
+    const cells = row.map((value, ci) => {
+      let column = "", n = ci + 1;
+      while (n) { const digit = (n - 1) % 26; column = String.fromCharCode(65 + digit) + column; n = Math.floor((n - 1) / 26); }
+      return cell(value, `${column}${number}`, ri === 0);
+    }).join("");
+    return `<row r="${number}"${ri === 0 ? ' ht="26" customHeight="1"' : ""}>${cells}</row>`;
+  }).join("");
+  const lastColumn = (() => { let n = headers.length, s = ""; while (n) { const d = (n - 1) % 26; s = String.fromCharCode(65 + d) + s; n = Math.floor((n - 1) / 26); } return s; })();
+  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:${lastColumn}${allRows.length}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${cols}</cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:${lastColumn}${allRows.length}"/></worksheet>`;
+  const files = [
+    ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+    ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Lịch học" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+    ["xl/styles.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Aptos"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Aptos"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF245A81"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs></styleSheet>`],
+    ["xl/worksheets/sheet1.xml", sheet],
+  ];
+  return createStoredZip(files);
+}
+
+function createStoredZip(files) {
+  const encoder = new TextEncoder();
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc32 = (bytes) => { let crc = 0xFFFFFFFF; for (const byte of bytes) crc = crcTable[(crc ^ byte) & 0xFF] ^ (crc >>> 8); return (crc ^ 0xFFFFFFFF) >>> 0; };
+  const u16 = (arr, value) => { arr.push(value & 0xFF, (value >>> 8) & 0xFF); };
+  const u32 = (arr, value) => { u16(arr, value & 0xFFFF); u16(arr, value >>> 16); };
+  const locals = [], centrals = [];
+  let offset = 0;
+  for (const [path, content] of files) {
+    const name = encoder.encode(path), data = encoder.encode(content), crc = crc32(data), local = [];
+    u32(local, 0x04034B50); u16(local, 20); u16(local, 0); u16(local, 0); u16(local, 0); u16(local, 0); u32(local, crc); u32(local, data.length); u32(local, data.length); u16(local, name.length); u16(local, 0);
+    locals.push(new Uint8Array([...local, ...name, ...data]));
+    const central = [];
+    u32(central, 0x02014B50); u16(central, 20); u16(central, 20); u16(central, 0); u16(central, 0); u16(central, 0); u16(central, 0); u32(central, crc); u32(central, data.length); u32(central, data.length); u16(central, name.length); u16(central, 0); u16(central, 0); u16(central, 0); u16(central, 0); u32(central, 0); u32(central, offset);
+    centrals.push(new Uint8Array([...central, ...name]));
+    offset += local.length + name.length + data.length;
+  }
+  const centralSize = centrals.reduce((sum, bytes) => sum + bytes.length, 0), end = [];
+  u32(end, 0x06054B50); u16(end, 0); u16(end, 0); u16(end, files.length); u16(end, files.length); u32(end, centralSize); u32(end, offset); u16(end, 0);
+  return new Blob([...locals, ...centrals, new Uint8Array(end)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
