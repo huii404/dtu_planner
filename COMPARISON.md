@@ -49,9 +49,9 @@ Nếu gặp lỗi khi test trực tiếp trên cổng trường, kiểm tra theo
    * *Nguyên nhân:* Tab MyDTU được mở **trước khi** cài/reload extension nên `content-script.js` chưa được inject vào tab đó.
    * *Khắc phục:* Nhấn F5 tải lại trang MyDTU rồi mở lại popup.
 
-2. **`curriculumId` hoặc `studentId` không tự điền khi mở popup**
-   * *Nguyên nhân:* Selector trong `extractPageContext()` (`[onclick*='AddClass']`, `[onclick*='DangKy']`) chưa khớp với HTML thực tế của đợt đăng ký hiện tại.
-   * *Khắc phục:* Nhập tay `studentId` và `curriculumId` vào ô trên popup (extension tự lưu lại cho lần sau). Để nâng cấp selector, mở DevTools trên trang MyDTU kiểm tra thuộc tính `onclick` của nút *Đăng ký* và cập nhật regex trong `content-script.js`.
+2. **Không nhận diện `curriculumId` khi mở popup**
+   * *Nguyên nhân:* Mã gốc minh họa nút đăng ký dùng `onclick="Add_Click(..., studentId, curriculumId, ...)"`; selector cũ chỉ tìm `AddClass`/`DangKy` nên bỏ sót tham số này.
+   * *Khắc phục:* Bản hiện tại đã dò `Add_Click` và tự lấy mã đứng ngay sau `studentId`. Không nhập mã ngành tuyển sinh thay thế. Nếu không thấy nút đăng ký có handler trên trang, mở trang danh sách lớp có nút đó rồi tải lại MyDTU; nút gửi vẫn bị khóa khi thiếu mã khung.
 
 3. **Môn đầu tiên thành công, môn thứ 2 báo lỗi Captcha**
    * *Nguyên nhân:* Tùy đợt, server ASP.NET có thể xóa hoặc giữ Captcha trong `Session` sau 1 lần gọi `AddClassProcessing`.

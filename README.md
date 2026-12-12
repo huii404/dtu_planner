@@ -1,8 +1,10 @@
 # DTU Credit Helper
 
-Tra cứu danh sách lớp từ Courses và tạo một lịch đề xuất đã lọc theo tình trạng chỗ và xung đột giờ. Kiểm tra lịch trước khi tự đăng ký trên cổng MyDTU.
+Tra cứu lớp từ Courses, xếp lịch và quản lý hàng đợi đăng ký cá nhân trên MyDTU. Xem [Hướng dẫn đăng ký, nhật ký và xử lý lỗi](DANG_KY.md) trước khi sử dụng. Nút Đăng ký gửi yêu cầu thật từ phiên đăng nhập hiện tại.
 
 ## Quy trình xếp lịch
+
+Nhập TXT mã môn ở **Tiện ích**, chọn **Tìm & Xếp lịch** rồi tải **Excel + TXT (.zip)**. Đọc [cách nạp TXT ưu tiên ít chỗ](DANG_KY.md#từ-txt-mã-môn-tới-excel-và-txt-đăng-ký) để dùng lại kết quả tại tab Đăng ký.
 
 1. Tra cứu từng mã môn riêng, lấy các lớp từ trang chi tiết môn học.
 2. Gộp các dòng mô tả cùng một mã đăng ký. DTU có thể lặp lớp theo từng giảng viên; mã đăng ký là định danh lớp để loại trùng.
@@ -39,5 +41,5 @@ Tra cứu danh sách lớp từ Courses và tạo một lịch đề xuất đã
 - [Sổ tay sinh viên DTU, mục đăng ký tín chỉ](https://med.duytan.edu.vn/media/63764/so-tay-sv-khoa-y.pdf#page=6): lập lịch dự kiến, lấy mã đăng ký lớp, kiểm tra trùng giờ/lịch và chỗ còn.
 - [Thông báo đăng ký HK I 2026–2027](https://files01.duytan.edu.vn/svruploads/ktienghan-duytan/uploads/files/639224660457890797-Thong-bao-ve-viec-dang-ky-hoc-phan-HK-I-NH-26-27.pdf#page=3): yêu cầu sinh viên tự kiểm tra lịch; nêu giới hạn việc dùng công cụ bên thứ ba để đăng ký.
 
-Tiện ích này dùng để tra cứu và lập lịch dự kiến. Hãy tự kiểm tra kết quả trên MyDTU/Courses và thực hiện đăng ký theo hướng dẫn chính thức của trường.
+Hãy tuân thủ quy định của trường về công cụ bên thứ ba và kiểm tra kết quả trên MyDTU.
 

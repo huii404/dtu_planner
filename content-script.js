@@ -8,35 +8,46 @@ const ENDPOINTS = {
 };
 
 const REQUEST_TIMEOUT_MS = 10000;
+let resumeAt = 0;
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+async function fetchWithTimeout(url, options = {}, read = null) {
+  if (Date.now() < resumeAt) {
+    throw new Error("MyDTU yêu cầu chờ đến " + new Date(resumeAt).toLocaleString("vi-VN"));
+  }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    return await fetch(url, {
+    const response = await fetch(url, {
       ...options,
       credentials: "include",
       signal: controller.signal,
     });
+    if (/signin\.aspx/i.test(response.url) || [401, 403].includes(response.status)) {
+      throw new Error("Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.");
+    }
+    if (!response.ok) {
+      const retry = response.headers?.get("Retry-After");
+      if (retry && [429, 503].includes(response.status)) {
+        const until = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry);
+        if (Number.isFinite(until)) resumeAt = Math.max(resumeAt, until);
+      }
+      throw new Error("HTTP " + response.status + (retry ? " · Retry-After: " + retry : ""));
+    }
+    return read ? await read(response) : response;
   } finally {
     clearTimeout(timer);
   }
 }
 
 async function postPageMethod(url, bodyObj) {
-  const res = await fetchWithTimeout(url, {
+  return fetchWithTimeout(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "X-Requested-With": "XMLHttpRequest",
     },
     body: JSON.stringify(bodyObj),
-  });
-
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} từ ${new URL(url).pathname}`);
-  }
-  return res.json();
+  }, response => response.json());
 }
 
 function arrayBufferToBase64(buffer) {
@@ -74,9 +85,11 @@ function extractPageContext() {
         const linkUrl = new URL(link.href, window.location.origin);
         const s = linkUrl.searchParams.get("semesterid");
         const y = linkUrl.searchParams.get("yearid");
-        if (s && !semesterid) semesterid = s;
-        if (y && !yearid) yearid = y;
-        if (semesterid && yearid) break;
+        if (s && y && (!semesterid || semesterid === s) && (!yearid || yearid === y)) {
+          semesterid = s;
+          yearid = y;
+          break;
+        }
       } catch {
         // Ignore malformed hrefs
       }
@@ -88,7 +101,9 @@ function extractPageContext() {
 
   // Try common ASP.NET DOM patterns on MyDTU registration pages
   const regTriggers = document.querySelectorAll(
-    "[onclick*='AddClass'], [onclick*='DangKy'], a[href*='AddClass']"
+    // The original Helper-DTU documentation screenshot shows MyDTU uses Add_Click(...).
+    // Include that exact handler name; looking only for AddClass/DangKy misses its arguments.
+    "[onclick*='Add_Click'], [onclick*='AddClass'], [onclick*='DangKy'], a[href*='AddClass']"
   );
   for (const el of regTriggers) {
     const attr = el.getAttribute("onclick") || el.getAttribute("href") || "";
@@ -113,7 +128,8 @@ function extractPageContext() {
 
   if (!curriculumId) {
     const hiddenCurr = document.querySelector(
-      "input[id*='Curriculum' i], select[id*='Curriculum' i]"
+      "input[type='hidden'][id*='Curriculum' i], input[type='hidden'][name*='Curriculum' i], " +
+      "select[id*='Curriculum' i], input[id*='Curriculum' i]"
     );
     if (hiddenCurr?.value) {
       curriculumId = hiddenCurr.value.trim();
@@ -133,29 +149,16 @@ async function handleLoadCaptcha(classRegCode) {
   // 1. Register termVal in ASP.NET Session if a class code is available
   if (classRegCode) {
     const tempRes = await postPageMethod(ENDPOINTS.temp, { termVal: classRegCode });
-    if (tempRes?.d !== undefined && String(tempRes.d) !== "1") {
-      throw new Error(`Temp trả về mã không hợp lệ: ${tempRes.d}`);
+    if (String(tempRes?.d) !== "1") {
+      throw new Error(`Temp trả về mã không hợp lệ: ${tempRes?.d}`);
     }
   }
 
   // 2. Initialize captcha in Session
   const loadUrl = `${ENDPOINTS.loadCaptcha}?cdate=${formatCdate()}`;
-  const loadRes = await fetchWithTimeout(loadUrl, { method: "GET" });
-  if (!loadRes.ok) {
-    throw new Error(`LoadCaptcha lỗi HTTP ${loadRes.status}`);
-  }
-  if (loadRes.url && loadRes.url.toLowerCase().includes("signin.aspx")) {
-    throw new Error("Bạn chưa đăng nhập MyDTU. Hãy đăng nhập rồi vào trang Đăng ký môn học.");
-  }
-
-  // 3. Fetch captcha JPEG image using same-origin Session cookie
-  const imgUrl = `${ENDPOINTS.captchaImg}?t=${Date.now()}`;
-  const imgRes = await fetchWithTimeout(imgUrl, { method: "GET" });
-  if (!imgRes.ok) {
-    throw new Error(`Tải ảnh Captcha lỗi HTTP ${imgRes.status}`);
-  }
-
-  const buffer = await imgRes.arrayBuffer();
+  await fetchWithTimeout(loadUrl, {}, response => response.text());
+  const imgUrl = ENDPOINTS.captchaImg + "?t=" + Date.now();
+  const buffer = await fetchWithTimeout(imgUrl, {}, response => response.arrayBuffer());
   const base64 = arrayBufferToBase64(buffer);
   return {
     ok: true,
@@ -168,25 +171,62 @@ async function handleCheckCaptcha(captcha) {
     captValue: captcha.trim(),
   });
   return {
-    ok: Number(res?.d) === 1,
-    raw: res?.d,
+    ok: String(res?.d) === "1",
+    kind: String(res?.d) === "0" ? "captcha" : "check",
+    message: "Không xác minh được Captcha.",
   };
 }
 
-async function handleRegisterClass({ classRegCode, encryptedPara }) {
-  // Ensure Temp is set for this classRegCode before AddClassProcessing
-  await postPageMethod(ENDPOINTS.temp, { termVal: classRegCode });
+function classifyResult(raw) {
+  const message = typeof raw === "string" ? raw.trim() : "";
+  if (/^(?:đăng ký(?: (?:môn học|lớp))? )?thành công[.!]?$/iu.test(message)) {
+    return { ok: true, kind: "ok", message };
+  }
+  if (/captcha|mã xác nhận|mã xác thực/iu.test(message) &&
+      /sai|không (?:đúng|hợp lệ|chính xác)|hết hạn|invalid|expired/iu.test(message)) {
+    return { ok: false, kind: "captcha", message };
+  }
+  if (/đăng nhập|hết phiên|phiên .*hết hạn/iu.test(message)) {
+    return { ok: false, kind: "session", message };
+  }
+  if (/^(?:lớp đã đầy|hết chỗ|lớp đã hết chỗ)[.!]?$/iu.test(message)) {
+    return { ok: false, kind: "full", message };
+  }
+  if (/^(?:đăng ký không thành công|trùng lịch)[.!]?$/iu.test(message)) {
+    return { ok: false, kind: "rejected", message };
+  }
+  return { ok: false, kind: "unknown", message: message || "Phản hồi không xác định" };
+}
 
-  const res = await postPageMethod(ENDPOINTS.addClass, { encryptedPara });
-  const message = res?.d ?? "Không nhận được phản hồi từ server";
-  const success =
-    typeof message === "string" &&
-    message.toLowerCase().includes("thành công");
-
-  return {
-    ok: success,
-    message,
-  };
+async function handleRegisterClass({ classRegCode, encryptedPara, context }, timings) {
+  const current = extractPageContext();
+  if (!context || /signin\.aspx/i.test(current.url) ||
+      ["studentId", "curriculumId", "yearid", "semesterid"].some(key =>
+        current[key] && current[key] !== context[key])) {
+    return { ok: false, kind: "context", message: "Thông tin MyDTU đã thay đổi. Kiểm tra lại." };
+  }
+  const start = Date.now();
+  try {
+    const temp = await postPageMethod(ENDPOINTS.temp, { termVal: classRegCode });
+    if (String(temp?.d) !== "1") {
+      return { ok: false, kind: "temp", message: "Temp không xác nhận mã lớp." };
+    }
+  } catch (err) {
+    return { ok: false, kind: "temp", message: "Temp: " + err.message,
+      retryable: err.name === "AbortError" || err.name === "TypeError" };
+  } finally {
+    timings.temp = Date.now() - start;
+  }
+  // After dispatch, a lost response cannot prove that the server did not commit.
+  const dispatched = Date.now();
+  try {
+    const result = await postPageMethod(ENDPOINTS.addClass, { encryptedPara });
+    return classifyResult(result?.d);
+  } catch (err) {
+    return { ok: false, kind: "unknown", message: err.message };
+  } finally {
+    timings.add = Date.now() - dispatched;
+  }
 }
 
 chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
@@ -202,9 +242,12 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         case "CHECK_CAPTCHA":
           sendResponse(await handleCheckCaptcha(request.captcha));
           break;
-        case "REGISTER_CLASS":
-          sendResponse(await handleRegisterClass(request));
+        case "REGISTER_CLASS": {
+          const timings = {};
+          const result = await handleRegisterClass(request, timings);
+          sendResponse({ ...result, timings });
           break;
+        }
         default:
           sendResponse({ ok: false, message: "Unknown message type" });
       }
@@ -217,5 +260,5 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     }
   })();
 
-  return true; // Keep message channel open for async sendResponse
+  return true; // Bắt buộc trả về true để giữ kênh message mở cho sendResponse bất đồng bộ (MV3)
 });

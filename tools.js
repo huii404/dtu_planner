@@ -3,34 +3,29 @@ import {
   fetchCourseSemesters,
   fetchClassesForCourse,
   findValidSchedules,
-  buildTxtExport,
   buildExcelExport,
+  registrationPlan,
+  buildTxtExport,
+  buildScheduleBundle,
 } from "./helper/courseSearch.js";
 import { detectTermByDate } from "./helper/term.js";
 
 const toolsState = {
   loaded: false,
-  lastCourseResults: [],
-  lastCombinations: [],
+  loading: false,
+  exports: null,
 };
 
 const el = (id) => document.getElementById(id);
 
-function downloadTextFile(filename, content, mimeType) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 async function loadSemestersForYear(yearId, showBanner) {
   const semSelect = el("cs-semester");
+  toolsState.loaded = false;
+  el("cs-year").disabled = true;
   semSelect.innerHTML = `<option value="">Đang tải...</option>`;
   try {
     const semesters = await fetchCourseSemesters(yearId);
+    if (!semesters.length) throw new Error("Không có học kỳ.");
     semSelect.innerHTML = "";
     for (const s of semesters) {
       const opt = document.createElement("option");
@@ -43,21 +38,25 @@ async function loadSemestersForYear(yearId, showBanner) {
       termOrder === 2 ? /học\s*kỳ\s*(ii|2)\b/i : termOrder === 3 ? /hè/i : /học\s*kỳ\s*(i|1)\b/i;
     const matched = semesters.find((s) => termPattern.test(s.label));
     if (matched) semSelect.value = matched.id;
+    toolsState.loaded = true;
   } catch (err) {
     semSelect.innerHTML = `<option value="">Lỗi tải học kỳ</option>`;
     showBanner("error", err.message);
+  } finally {
+    el("cs-year").disabled = false;
   }
 }
 
 export async function loadToolsOptions(showBanner) {
-  if (toolsState.loaded) return;
-  toolsState.loaded = true;
+  if (toolsState.loaded || toolsState.loading || el("cs-year").disabled) return;
+  toolsState.loading = true;
 
   const yearSelect = el("cs-year");
   const semSelect = el("cs-semester");
 
   try {
     const years = await fetchCourseYears();
+    if (!years.length) throw new Error("Không có năm học.");
     yearSelect.innerHTML = "";
     for (const y of years) {
       const opt = document.createElement("option");
@@ -73,11 +72,153 @@ export async function loadToolsOptions(showBanner) {
     yearSelect.innerHTML = `<option value="">Lỗi tải năm học</option>`;
     semSelect.innerHTML = `<option value="">--</option>`;
     showBanner("error", err.message);
+  } finally {
+    toolsState.loading = false;
+  }
+}
+
+const DAY_LABELS = {
+  2: "Thứ 2",
+  3: "Thứ 3",
+  4: "Thứ 4",
+  5: "Thứ 5",
+  6: "Thứ 6",
+  7: "Thứ 7",
+  8: "CN",
+};
+
+function formatMinutes(totalMin) {
+  const h = String(Math.floor(totalMin / 60)).padStart(2, "0");
+  const m = String(totalMin % 60).padStart(2, "0");
+  return `${h}:${m}`;
+}
+
+// Dựng bảng thời khóa biểu tọa độ XY: trục dọc (Y) là các khung giờ học, trục ngang (X) là Thứ (T2..CN).
+// Các lớp chưa có giờ cố định (chỉ có lịch bổ sung) được tách xuống cuối bảng để không bị mất.
+function buildScheduleGrid(combo) {
+  const courseColors = new Map();
+  const slotMap = new Map();
+  const cellMap = new Map();
+  const daySet = new Set();
+  const unscheduled = [];
+
+  for (const cls of combo) {
+    if (!courseColors.has(cls.courseCode)) {
+      courseColors.set(cls.courseCode, courseColors.size % 6);
+    }
+    const sessions = cls.sessions || [];
+    if (sessions.length === 0) {
+      unscheduled.push(cls);
+      continue;
+    }
+    for (const s of sessions) {
+      daySet.add(s.day);
+      const slotKey = `${s.startMin}-${s.endMin}`;
+      if (!slotMap.has(slotKey)) {
+        slotMap.set(slotKey, {
+          key: slotKey,
+          startMin: s.startMin,
+          endMin: s.endMin,
+          label: `${formatMinutes(s.startMin)} - ${formatMinutes(s.endMin)}`,
+        });
+      }
+      const cellKey = `${slotKey}|${s.day}`;
+      if (!cellMap.has(cellKey)) cellMap.set(cellKey, []);
+      cellMap.get(cellKey).push(cls);
+    }
   }
 
-  yearSelect.addEventListener("change", () => {
-    if (yearSelect.value) loadSemestersForYear(yearSelect.value, showBanner);
-  });
+  const days = [...daySet].sort((a, b) => a - b);
+  const timeSlots = [...slotMap.values()].sort(
+    (a, b) => a.startMin - b.startMin || a.endMin - b.endMin
+  );
+
+  const wrapper = document.createElement("div");
+
+  if (timeSlots.length > 0 && days.length > 0) {
+    const scrollBox = document.createElement("div");
+    scrollBox.className = "xy-scroll";
+
+    const table = document.createElement("table");
+    table.className = "xy-table";
+
+    const thead = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    const corner = document.createElement("th");
+    corner.className = "xy-time-col";
+    corner.textContent = "Giờ \\ Thứ";
+    headRow.appendChild(corner);
+
+    for (const d of days) {
+      const th = document.createElement("th");
+      th.className = "xy-day-col";
+      th.textContent = DAY_LABELS[d] || `Thứ ${d}`;
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+    for (const slot of timeSlots) {
+      const tr = document.createElement("tr");
+      const timeCell = document.createElement("td");
+      timeCell.className = "xy-time-col";
+      timeCell.textContent = slot.label;
+      tr.appendChild(timeCell);
+
+      for (const d of days) {
+        const td = document.createElement("td");
+        td.className = "xy-cell";
+        const items = cellMap.get(`${slot.key}|${d}`) || [];
+        for (const cls of items) {
+          const item = document.createElement("div");
+          item.className = `xy-slot-card xy-color-${courseColors.get(cls.courseCode)}`;
+
+          const top = document.createElement("div");
+          top.className = "xy-slot-title";
+          top.textContent = cls.className;
+
+          const typeBadge = document.createElement("span");
+          typeBadge.className = "xy-type-badge";
+          typeBadge.textContent = cls.type || "";
+          if (cls.type) top.appendChild(typeBadge);
+
+          const regLine = document.createElement("div");
+          regLine.className = "xy-slot-reg";
+          regLine.textContent = cls.regCode || "không có mã ĐK";
+
+          const metaLine = document.createElement("div");
+          metaLine.className = "xy-slot-meta";
+          const roomPart = cls.room ? ` · ${cls.room}` : "";
+          metaLine.textContent = `Còn ${cls.slotsLeft ?? "?"}${roomPart}`;
+
+          item.append(top, regLine, metaLine);
+          td.appendChild(item);
+        }
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    scrollBox.appendChild(table);
+    wrapper.appendChild(scrollBox);
+  }
+
+  if (unscheduled.length > 0) {
+    const extra = document.createElement("div");
+    extra.className = "xy-unscheduled";
+    for (const cls of unscheduled) {
+      const line = document.createElement("div");
+      line.className = "combo-line";
+      line.textContent = `• ${cls.className} (${cls.regCode || "không có mã ĐK"}) | Còn: ${
+        cls.slotsLeft ?? "không rõ"
+      } | Chưa có giờ`;
+      extra.appendChild(line);
+    }
+    wrapper.appendChild(extra);
+  }
+
+  return wrapper;
 }
 
 function renderScheduleResults(courseResults, combinations, emptyCourses, onUseCombo) {
@@ -85,17 +226,13 @@ function renderScheduleResults(courseResults, combinations, emptyCourses, onUseC
   const resultsEl = el("cs-results");
   resultsEl.innerHTML = "";
 
-  el("btn-export-txt").disabled = courseResults.length === 0;
-  el("btn-export-csv").disabled = courseResults.length === 0;
-
   if (emptyCourses.length > 0) {
     const missingResults = courseResults
       .filter((course) => course.classes.length === 0)
       .map((course) => course.courseCode);
-    const excluded = emptyCourses.filter((code) => !missingResults.includes(code));
+    const conflicts = emptyCourses.filter((code) => !missingResults.includes(code));
     const reasons = [];
     if (missingResults.length) reasons.push(`không tìm thấy lớp: ${missingResults.join(", ")}`);
-    const conflicts = excluded.filter((code) => !missingResults.includes(code));
     if (conflicts.length) {
       reasons.push(
         `không xếp được do hết chỗ, thiếu lịch hoặc xung đột giờ: ${conflicts.join(", ")}`
@@ -124,24 +261,20 @@ function renderScheduleResults(courseResults, combinations, emptyCourses, onUseC
     useBtn.style.padding = "3px 8px";
     useBtn.style.fontSize = "11px";
     useBtn.textContent = "Nạp vào Đăng ký";
-    const missingRegCodes = combo.filter((cls) => !cls.regCode);
-    useBtn.disabled = missingRegCodes.length > 0;
-    useBtn.title = missingRegCodes.length
-      ? `Thiếu mã đăng ký cho: ${missingRegCodes.map((cls) => cls.className).join(", ")}`
-      : "Nạp tất cả mã đăng ký trong tổ hợp";
+    const { plan, txt } = toolsState.exports;
+    useBtn.disabled = !txt;
     useBtn.addEventListener("click", () => onUseCombo(combo, idx));
 
     header.append(title, useBtn);
     card.appendChild(header);
-
-    for (const cls of combo) {
-      const line = document.createElement("div");
-      line.className = "combo-line";
-      line.textContent = `• ${cls.className} (${cls.regCode || "không có mã ĐK"}) | Còn: ${cls.slotsLeft ?? "không rõ"} | ${
-        cls.scheduleText || "Chưa có giờ"
-      }`;
-      card.appendChild(line);
-    }
+    const priority = document.createElement("div");
+    priority.className = "priority-plan";
+    priority.textContent = txt
+      ? ["Ưu tiên ít chỗ trước · @ = chỗ còn lúc tra cứu",
+        ...plan.map((row, i) => (i + 1) + ". " + row.subject + " · " + row.code + " @" + row.slots)].join("\n")
+      : "Thiếu mã hoặc có nhiều mã cho một môn. Chỉ có thể xuất Excel.";
+    card.appendChild(priority);
+    card.appendChild(buildScheduleGrid(combo));
 
     resultsEl.appendChild(card);
   });
@@ -149,12 +282,38 @@ function renderScheduleResults(courseResults, combinations, emptyCourses, onUseC
 
 function parseCourseInputList(rawText) {
   return rawText
-    .split(/[\r\n,;]+/)
+    .split(/\r\n?|\n/)
+    .filter(line => !line.trimStart().startsWith("#"))
+    .flatMap(line => line.split(/[,;]+/))
     .map((s) => s.trim())
     .filter((s) => s && !s.startsWith("#"));
 }
 
-export function initToolsTab({ showBanner, clearBanner, sendToTab, onUseCombo }) {
+function setExports(combinations, term) {
+  const combo = combinations[0] || [];
+  const plan = registrationPlan(combo);
+  const subjects = new Set(combo.map(cls => cls.courseCode));
+  const complete = subjects.size > 0 && subjects.size === plan.length &&
+    new Set(plan.map(row => row.subject)).size === subjects.size;
+  const txt = complete ? buildTxtExport(plan, term) : "";
+  toolsState.exports = { combinations, plan, txt };
+  el("export-excel").disabled = !combo.length;
+  el("export-both").disabled = el("export-txt").disabled = !txt;
+}
+
+function download(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function initToolsTab({ showBanner, clearBanner, onUseCombo }) {
+  el("cs-year").addEventListener("change", () => {
+    if (el("cs-year").value) loadSemestersForYear(el("cs-year").value, showBanner);
+  });
   el("btn-cs-import-txt").addEventListener("click", () => {
     el("file-cs-import-txt").click();
   });
@@ -164,6 +323,10 @@ export function initToolsTab({ showBanner, clearBanner, sendToTab, onUseCombo })
     if (!file) return;
     try {
       const text = await file.text();
+      if (/^\s*#\s*DTU-REG/i.test(text)) {
+        showBanner("warn", "Đây là TXT đăng ký. Hãy nạp ở tab Đăng ký.");
+        return;
+      }
       const courses = parseCourseInputList(text);
       if (courses.length === 0) {
         showBanner("warn", `Không tìm thấy mã môn nào trong "${file.name}".`);
@@ -192,21 +355,28 @@ export function initToolsTab({ showBanner, clearBanner, sendToTab, onUseCombo })
       return;
     }
 
-    const courseList = parseCourseInputList(rawCourses);
+    const courseList = [...new Set(parseCourseInputList(rawCourses))];
+    if (!courseList.length) return showBanner("warn", "Không có mã môn.");
+    const term = { year: el("cs-year").value, semester: semesterId };
+    setExports([], term);
     el("btn-cs-search").disabled = true;
     el("cs-summary").textContent = `Đang tra cứu ${courseList.length} môn trên courses.duytan.edu.vn...`;
     el("cs-results").innerHTML = "";
 
     try {
-      const courseResults = await Promise.all(
+      const results = await Promise.allSettled(
         courseList.map((code) => fetchClassesForCourse(code, semesterId))
       );
-      const { combinations, emptyCourses, filteredCourseResults } = findValidSchedules(courseResults);
-
-      // Exports should show only the selected primary schedule, not every candidate section.
-      toolsState.lastCourseResults = filteredCourseResults;
-      toolsState.lastCombinations = combinations;
-      renderScheduleResults(courseResults, combinations, emptyCourses, onUseCombo);
+      const courseResults = results.filter(r => r.status === "fulfilled").map(r => r.value);
+      const failed = courseList.filter((_, i) => results[i].status === "rejected");
+      const { combinations, emptyCourses } = findValidSchedules(courseResults);
+      setExports(combinations, term);
+      renderScheduleResults(courseResults, combinations, emptyCourses,
+        (combo, idx) => onUseCombo(combo, idx, term, courseResults));
+      const summary = el("cs-summary");
+      if (!courseResults.length) summary.textContent = "";
+      if (failed.length) summary.textContent += " Lỗi tra cứu: " + failed.join(", ");
+      summary.textContent = "Kỳ " + semesterId + " · " + summary.textContent;
     } catch (err) {
       el("cs-summary").textContent = "";
       showBanner("error", err.message);
@@ -219,22 +389,19 @@ export function initToolsTab({ showBanner, clearBanner, sendToTab, onUseCombo })
     if (e.key === "Enter") el("btn-cs-search").click();
   });
 
-  el("btn-export-txt").addEventListener("click", () => {
-    const txt = buildTxtExport(
-      toolsState.lastCourseResults,
-      toolsState.lastCombinations
-    );
-    downloadTextFile("lich_hoc_dtu.txt", txt, "text/plain;charset=utf-8");
+  el("export-excel").addEventListener("click", () => {
+    download(buildExcelExport(toolsState.exports.combinations), "lich_hoc_dtu.xlsx");
   });
-
-  el("btn-export-csv").addEventListener("click", () => {
-    const workbook = buildExcelExport(toolsState.lastCombinations);
-    const url = URL.createObjectURL(workbook);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "lich_hoc_dtu.xlsx";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  el("export-txt").addEventListener("click", () => {
+    download(new Blob([toolsState.exports.txt], { type: "text/plain;charset=utf-8" }), "dang_ky_dtu.txt");
+  });
+  el("export-both").addEventListener("click", async () => {
+    try {
+      const { combinations, txt } = toolsState.exports;
+      download(await buildScheduleBundle(combinations, txt), "lich_va_dang_ky_dtu.zip");
+    } catch (error) {
+      showBanner("error", error.message);
+    }
   });
 
 }
