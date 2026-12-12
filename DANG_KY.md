@@ -26,10 +26,11 @@ Ví dụ minh họa với dữ liệu giả lập
 # DTU-REG/2 74 76
 # Mã đăng ký @Số chỗ lúc tra cứu (ít trước)
 DS371202602002 @2
+# Backup: DS371202602002 -> DS371202602005 @18 | DS 371 B + B1 (cùng giờ)
 POS351202602001 @12
 ```
 
-Giữ dòng đầu gồm phiên bản, mã năm và kỳ. `@2` nghĩa là còn 2 chỗ khi tra cứu. Các dòng cùng số chỗ giữ thứ tự ban đầu. Một cặp LEC/LAB chung mã xuất một dòng. TXT không mang lịch chi tiết, lựa chọn dự phòng, tài khoản hay Captcha. Nếu cần tính năng dự phòng, dùng **Nạp vào Đăng ký** trực tiếp từ Tiện ích. Tệp cũ chỉ gồm mã đăng ký vẫn được hỗ trợ nhưng không có số chỗ.
+Giữ dòng đầu gồm phiên bản, mã năm và kỳ. `@2` nghĩa là còn 2 chỗ khi tra cứu. Các dòng cùng số chỗ giữ thứ tự ban đầu. Một cặp LEC/LAB chung mã xuất một dòng. Với môn `<= 5` chỗ tìm được phương án dự phòng hợp lệ, TXT xuất thêm dòng chú thích `# Backup: <mã chính> -> <mã dự phòng> @<chỗ> | <lớp> (cùng giờ)` (hoặc không có `(cùng giờ)` nếu khác khung giờ). Khi nạp lại TXT, hệ thống tự chọn sẵn dự phòng nếu là `(cùng giờ)` và không có lớp nhập tay thiếu lịch chen vào hàng đợi; với dự phòng khác giờ hoặc muốn xem toàn bộ các lớp thay thế, hãy dùng **Nạp vào Đăng ký** trực tiếp từ Tiện ích. Tệp cũ chỉ gồm mã đăng ký vẫn được hỗ trợ nhưng không có số chỗ.
 
 Đọc được cả TXT phiên bản 1 và danh sách mã dài kèm @slot không có tiêu đề. Tệp không tiêu đề không cung cấp năm, kỳ. Nếu thiếu kỳ hãy nạp từ Tiện ích hoặc dùng tệp có tiêu đề. Kiểm tra số nguyên dương sau `@` và các dòng trùng mã. Vì TXT mới không chứa mã môn ngắn, hãy tránh gộp hai tệp có các lớp khác nhau của cùng một môn.
 
@@ -41,9 +42,9 @@ Bản cũ lưu danh sách chung, thiếu ràng buộc với chủ sở hữu t�
 
 ### Lớp dự phòng hoạt động khi nào?
 
-Ví dụ chọn A làm lớp chính và B dự phòng cùng môn. Nếu server báo chính xác “Lớp đã đầy”, “Hết chỗ” hoặc “Lớp đã hết chỗ”, extension kiểm tra lại B với các lớp khác trong hàng đợi. Nếu hợp lệ, B thay A trong hàng đợi rồi được gửi một lần. Nhật ký giữ cả A và B. Nếu B thất bại, lần bấm tiếp theo xử lý B. Muốn trở về A, kiểm tra kết quả trên MyDTU trước khi sửa danh sách.
+Ví dụ chọn A làm lớp chính và B dự phòng cùng môn. Khi nạp từ Tiện ích, các môn còn `<= 5` chỗ sẽ được tự động chọn sẵn một lớp dự phòng hợp lệ có nhiều chỗ hơn (ưu tiên lớp cùng giờ trước, rồi đến lớp nhiều chỗ nhất). Nếu server báo chính xác “Lớp đã đầy”, “Hết chỗ” hoặc “Lớp đã hết chỗ”, extension kiểm tra lại B với các lớp khác trong hàng đợi. Nếu hợp lệ, B thay A trong hàng đợi rồi được gửi một lần. Nhật ký giữ cả A và B. Nếu B thất bại, hệ thống khôi phục A cùng danh sách lựa chọn và giữ nguyên nhật ký thử B (hoặc chuyển sang `unknown` nếu mất kết nối để đối chiếu trên MyDTU).
 
-- Mỗi môn có tối đa một dự phòng được chọn. Chỉ các lựa chọn cùng môn có mã đăng ký và đủ lịch tuần từ Tiện ích mới được đề xuất. Không tự chuyển khi hết phiên, sai Captcha, trùng lịch, phản hồi lạ hoặc mất mạng.
+- Mỗi môn có tối đa một dự phòng được chọn. Đối với dự phòng thường từ Tiện ích, cả lớp chính, lớp dự phòng và mọi lớp khác trong hàng đợi đều phải có đủ lịch tuần và không trùng giờ (so khớp mã môn chuẩn hóa qua `sameSubject`). Đối với dự phòng `(cùng giờ)` nạp từ TXT, chỉ cho phép đổi tự động khi các lớp khác trong hàng đợi đều từ TXT hoặc có đủ lịch tuần. Không tự chuyển khi hết phiên, sai Captcha, trùng lịch, phản hồi lạ hoặc mất mạng.
 - Thiếu lịch của môn khác, kể cả mã nhập tay, sẽ chặn đổi tự động. Nạp lại cùng mã từ Tiện ích để bổ sung lịch và dự phòng cho lớp chưa đăng ký. Lớp đã thành công hoặc cần đối chiếu giữ nguyên trạng thái.
 - Kiểm tra trùng giờ chỉ bao phủ lịch tuần trong hàng đợi. Không tự đọc lịch đã đăng ký ngoài danh sách, tuần chẵn/lẻ, lịch bù hay thời gian di chuyển. Lịch Excel phản ánh tổ hợp lúc tra cứu, không cập nhật theo kết quả đổi lớp.
 
@@ -77,7 +78,7 @@ Mỗi dòng lớp giữ tối đa 20 lần thử trong chrome.storage.local theo
 | [popup.js](popup.js) | init, openDashboard và khóa dtu-queue quản lý trang. restoreQueue và savePrefs lưu tiến độ. renderCourses, sortBySlots, moveCourse quản lý ưu tiên. handleRegisterAll, submitCourse, registerWithRetry quyết định luồng gửi. |
 | [content-script.js](content-script.js) | extractPageContext đọc dữ liệu. fetchWithTimeout giới hạn 10 giây mỗi yêu cầu kể cả đọc body. handleRegisterClass gọi Temp rồi AddClassProcessing. classifyResult phân loại phản hồi theo mẫu hẹp. |
 | [tools.js](tools.js) | loadToolsOptions, parseCourseInputList, initToolsTab và renderScheduleResults xử lý tra cứu, năm/kỳ và nạp tổ hợp. |
-| [helper/courseSearch.js](helper/courseSearch.js) | fetchCatalog giới hạn 12 giây. buildCourseOptions ghép LEC/LAB. registrationChoices và allowedBackup tạo và kiểm tra dự phòng. findValidSchedules chọn lịch. |
+| [helper/courseSearch.js](helper/courseSearch.js) | fetchCatalog giới hạn 12 giây. buildCourseOptions ghép LEC/LAB. registrationChoices, findBackupsForCombo, sameSchedule, sameSubject và allowedBackup tạo và kiểm tra dự phòng. findValidSchedules chọn lịch. |
 | [popup.html](popup.html), [popup.css](popup.css) | Giao diện dùng chung cho popup và trang riêng. |
 
 ### Mã ngành và mã khung

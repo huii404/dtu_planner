@@ -12,7 +12,8 @@ let resumeAt = 0;
 
 async function fetchWithTimeout(url, options = {}, read = null) {
   if (Date.now() < resumeAt) {
-    throw new Error("MyDTU yêu cầu chờ đến " + new Date(resumeAt).toLocaleString("vi-VN"));
+    throw Object.assign(new Error("MyDTU yêu cầu chờ đến " + new Date(resumeAt).toLocaleString("vi-VN")),
+      { kind: "rate_limit" });
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -22,8 +23,14 @@ async function fetchWithTimeout(url, options = {}, read = null) {
       credentials: "include",
       signal: controller.signal,
     });
-    if (/signin\.aspx/i.test(response.url) || [401, 403].includes(response.status)) {
-      throw new Error("Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.");
+    if (response.redirected && url === ENDPOINTS.addClass) {
+      throw new Error("MyDTU chuyển hướng sau khi gửi. Hãy đối chiếu kết quả đăng ký.");
+    }
+    if (/signin\.aspx/i.test(response.url) || response.status === 401) {
+      throw Object.assign(new Error("Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại."), { kind: "session" });
+    }
+    if (response.status === 403) {
+      throw Object.assign(new Error("MyDTU từ chối quyền truy cập (403)."), { kind: "forbidden" });
     }
     if (!response.ok) {
       const retry = response.headers?.get("Retry-After");
@@ -31,7 +38,9 @@ async function fetchWithTimeout(url, options = {}, read = null) {
         const until = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry);
         if (Number.isFinite(until)) resumeAt = Math.max(resumeAt, until);
       }
-      throw new Error("HTTP " + response.status + (retry ? " · Retry-After: " + retry : ""));
+      const error = new Error("HTTP " + response.status + (retry ? " · Retry-After: " + retry : ""));
+      if (response.status === 429) error.kind = "rate_limit";
+      throw error;
     }
     return read ? await read(response) : response;
   } finally {
@@ -74,26 +83,30 @@ function extractPageContext() {
   const params = new URLSearchParams(window.location.search);
   let semesterid = params.get("semesterid") || "";
   let yearid = params.get("yearid") || "";
+  let ambiguousTerm = false;
 
   // If not in current URL, scan links on MyDTU (e.g. menu links to home_registeredall)
   if (!semesterid || !yearid) {
-    const regLinks = document.querySelectorAll(
-      "a[href*='semesterid='], a[href*='yearid='], a[href*='home_registeredall']"
-    );
+    const registration = new Map();
+    const fallback = new Map();
+    const regLinks = document.querySelectorAll("a[href*='semesterid=']");
     for (const link of regLinks) {
       try {
         const linkUrl = new URL(link.href, window.location.origin);
+        if (linkUrl.origin !== window.location.origin) continue;
         const s = linkUrl.searchParams.get("semesterid");
         const y = linkUrl.searchParams.get("yearid");
-        if (s && y && (!semesterid || semesterid === s) && (!yearid || yearid === y)) {
-          semesterid = s;
-          yearid = y;
-          break;
+        if (/^\d+$/.test(s) && /^\d+$/.test(y) && (!semesterid || semesterid === s) && (!yearid || yearid === y)) {
+          const terms = /home_registeredall/i.test(linkUrl.href) ? registration : fallback;
+          terms.set(y + ":" + s, { yearid: y, semesterid: s });
         }
       } catch {
         // Ignore malformed hrefs
       }
     }
+    const terms = registration.size ? registration : fallback;
+    ambiguousTerm = terms.size > 1;
+    if (terms.size === 1) ({ yearid, semesterid } = terms.values().next().value);
   }
 
   let studentId = "";
@@ -138,6 +151,7 @@ function extractPageContext() {
 
   return {
     url: window.location.href,
+    ambiguousTerm,
     semesterid,
     yearid,
     studentId,
@@ -200,6 +214,9 @@ function classifyResult(raw) {
 
 async function handleRegisterClass({ classRegCode, encryptedPara, context }, timings) {
   const current = extractPageContext();
+  if (current.ambiguousTerm) {
+    return { ok: false, kind: "context", message: "Có nhiều học kỳ. Hãy mở đúng trang đăng ký trên MyDTU." };
+  }
   if (!context || /signin\.aspx/i.test(current.url) ||
       ["studentId", "curriculumId", "yearid", "semesterid"].some(key =>
         current[key] && current[key] !== context[key])) {
@@ -212,7 +229,7 @@ async function handleRegisterClass({ classRegCode, encryptedPara, context }, tim
       return { ok: false, kind: "temp", message: "Temp không xác nhận mã lớp." };
     }
   } catch (err) {
-    return { ok: false, kind: "temp", message: "Temp: " + err.message,
+    return { ok: false, kind: err.kind || "temp", message: "Temp: " + err.message,
       retryable: err.name === "AbortError" || err.name === "TypeError" };
   } finally {
     timings.temp = Date.now() - start;
@@ -223,7 +240,7 @@ async function handleRegisterClass({ classRegCode, encryptedPara, context }, tim
     const result = await postPageMethod(ENDPOINTS.addClass, { encryptedPara });
     return classifyResult(result?.d);
   } catch (err) {
-    return { ok: false, kind: "unknown", message: err.message };
+    return { ok: false, kind: err.kind || "unknown", message: err.message };
   } finally {
     timings.add = Date.now() - dispatched;
   }

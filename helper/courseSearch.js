@@ -17,8 +17,33 @@ function cleanText(str) {
   return (str || "").replace(/\s+/g, " ").trim();
 }
 
+function cleanCellLines(cell) {
+  if (!cell) return "";
+  const clone = cell.cloneNode(true);
+  for (const br of clone.querySelectorAll("br")) br.replaceWith("\n");
+  for (const block of clone.querySelectorAll("p, div, li")) {
+    block.prepend("\n");
+    block.append("\n");
+  }
+  const parts = (clone.textContent || "")
+    .split(/\n+/)
+    .map(cleanText)
+    .filter(Boolean);
+  return [...new Set(parts)].join(" / ");
+}
+
 function normalizeCourseCode(value) {
   return cleanText(value).toUpperCase().replace(/[‐‑‒–—]/g, "-");
+}
+
+export function subjectKey(value) {
+  return normalizeCourseCode(value).replace(/[^A-Z0-9]/g, "");
+}
+
+export function sameSubject(a, b) {
+  const na = subjectKey(a);
+  const nb = subjectKey(b);
+  return !!na && na === nb;
 }
 
 /**
@@ -111,7 +136,7 @@ export function parseScheduleSessions(scheduleText) {
   // Only the recurring weekly schedule belongs in a conflict check.
   // Extra-class dates and cancelled weeks are annotations, not weekly meetings.
   const normalized = (scheduleText || "")
-    .split(/Xem\s+Lịch\s+Học\s+Bổ\s+Sung|Tuần\s+hủy/i)[0]
+    .split(/Xem\s+Lịch\s+Học\s+Bổ\s+Sung|Lịch\s+(?:học\s+bù|bổ\s+sung|dã\s+ngoại)|Tuần\s+hủy/i)[0]
     .replace(/\s+/g, " ")
     .trim();
   const sessions = [];
@@ -162,7 +187,11 @@ export function hasScheduleConflict(sessionsA, sessionsB) {
 
 function isOpenClass(cls) {
   // Unknown, zero, and negative counts are not confirmed available seats.
-  return Number.isFinite(cls.slotsLeft) && cls.slotsLeft > 0;
+  if (!Number.isFinite(cls.slotsLeft) || cls.slotsLeft <= 0) return false;
+  if (cls.regStatus && /(?:đã\s*hủy|ngưng|hết\s*hạn|đóng|khóa)/iu.test(cls.regStatus)) {
+    return false;
+  }
+  return true;
 }
 
 function sectionKey(className) {
@@ -214,10 +243,29 @@ export function registrationChoices(result) {
   });
 }
 
+export function sameSchedule(sessionsA, sessionsB) {
+  if (!sessionsA?.length || !sessionsB?.length) return false;
+  const key = (list) =>
+    [...list]
+      .map((s) => `${s.day}:${s.startMin}-${s.endMin}`)
+      .sort()
+      .join("|");
+  return key(sessionsA) === key(sessionsB);
+}
+
 export function allowedBackup(item, choice, queue) {
-  return !!choice?.sessions?.length && choice.subject === item.subject && choice.code !== item.code &&
+  if (!choice || choice.code === item.code) return false;
+  if (choice.sameTime) {
+    const subjectOk = (!item.subject && !choice.subject) || sameSubject(choice.subject, item.subject);
+    return subjectOk && !!item.fromTxt && queue.every(other => other === item || (
+      other.code !== choice.code && !sameSubject(other.subject, choice.subject) &&
+      (other.fromTxt || !!other.sessions?.length)
+    ));
+  }
+  return sameSubject(choice.subject, item.subject) &&
+    !!item.sessions?.length && !!choice.sessions?.length &&
     queue.every(other => other === item || (
-      other.code !== choice.code && other.subject !== choice.subject &&
+      other.code !== choice.code && !sameSubject(other.subject, choice.subject) &&
       other.sessions?.length && !hasScheduleConflict(other.sessions, choice.sessions)
     ));
 }
@@ -305,8 +353,8 @@ export async function fetchClassesForCourse(rawCourseCode, semesterId) {
     const regDeadline = cleanText(cells[4].textContent);
     const weeks = cleanText(cells[5].textContent);
     const scheduleText = cleanText(cells[6].textContent);
-    const room = cleanText(cells[7]?.textContent);
-    const campus = cleanText(cells[8]?.textContent);
+    const room = cleanCellLines(cells[7]);
+    const campus = cleanCellLines(cells[8]);
     const lecturer = cleanText(cells[9]?.textContent);
     const regStatus = cleanText(cells[10]?.textContent);
 
@@ -336,6 +384,14 @@ export async function fetchClassesForCourse(rawCourseCode, semesterId) {
 // Phải đếm theo `chosenCourseCount` / `bestCourseCount` (số môn), TUYỆT ĐỐI không so `chosen.length === pools.length`
 // vì sẽ làm DFS dừng sớm khi mới xếp đủ số lớp bằng số môn nhưng vẫn còn môn bị bỏ sót.
 export function findValidSchedules(courseResults) {
+  const bySubject = new Map();
+  for (const course of courseResults) {
+    const key = subjectKey(course.courseCode) || course.courseCode;
+    const existing = bySubject.get(key);
+    if (existing) existing.classes.push(...course.classes);
+    else bySubject.set(key, { ...course, classes: [...course.classes] });
+  }
+  courseResults = [...bySubject.values()];
   const pools = courseResults.map((course) => ({
     courseCode: course.courseCode,
     options: buildCourseOptions(course).sort(compareOptions),
@@ -345,6 +401,7 @@ export function findValidSchedules(courseResults) {
   let bestRanks = [];
   const chosen = [];
   const occupied = [];
+  const maxPossibleCourses = pools.filter(pool => pool.options.length > 0).length;
   let foundCompleteSchedule = false;
 
   function isBetter(ranks, courseCount) {
@@ -364,7 +421,7 @@ export function findValidSchedules(courseResults) {
         best = [...chosen];
         bestCourseCount = chosenCourseCount;
         bestRanks = [...ranks];
-        foundCompleteSchedule = bestCourseCount === pools.length;
+        foundCompleteSchedule = bestCourseCount === maxPossibleCourses;
       }
       return;
     }
@@ -417,13 +474,21 @@ export function registrationPlan(combo) {
   return [...rows.values()].sort((a, b) => a.slots - b.slots);
 }
 
-export function buildTxtExport(plan, term) {
-  return [
+export function buildTxtExport(plan, term, backups = new Map()) {
+  const lines = [
     "# DTU-REG/2 " + term.year + " " + term.semester,
     "# Mã đăng ký @Số chỗ lúc tra cứu (ít trước)",
-    ...plan.map(row => row.code + " @" + row.slots),
-    "",
-  ].join("\r\n");
+  ];
+  for (const row of plan) {
+    lines.push(row.code + " @" + row.slots);
+    const backup = backups?.get(row.code);
+    if (backup) {
+      const sameTag = backup.sameTime ? " (cùng giờ)" : "";
+      lines.push(`# Backup: ${row.code} -> ${backup.code} @${backup.slots} | ${backup.label}${sameTag}`);
+    }
+  }
+  lines.push("");
+  return lines.join("\r\n");
 }
 
 // A broken structured file must never fall through to the whitespace-separated legacy parser.
@@ -436,11 +501,33 @@ export function parseRegistrationTxt(text) {
     }
     return null;
   }
-  const header = lines[0].match(/^# DTU-REG\/([12]) (\d+) (\d+)$/);
+  const headerLine = lines.find(line => /^#\s*DTU-REG\//i.test(line));
+  const header = headerLine?.match(/^# DTU-REG\/([12]) (\d+) (\d+)$/);
   if (!data.length || lines.filter(line => /^#\s*DTU-REG/i.test(line)).length !== Number(!!header)) {
     throw new Error("Tệp đăng ký thiếu tiêu đề hoặc dữ liệu hợp lệ.");
   }
   const term = header ? { year: header[2], semester: header[3] } : null;
+  const backupMap = new Map();
+  for (const line of lines) {
+    const bm = line.match(/^#\s*Backup:\s*([A-Z0-9._-]+)\s*->\s*([A-Z0-9._-]{9,})\s*@([1-9]\d*)\s*\|\s*(.+)$/i);
+    if (!bm) {
+      if (/^#\s*Backup:/i.test(line)) throw new Error("Sai định dạng dự phòng: " + line);
+      continue;
+    }
+    const primaryCode = bm[1].toUpperCase();
+    if (backupMap.has(primaryCode)) throw new Error("Khai báo dự phòng nhiều lần cho " + primaryCode);
+    if (primaryCode === bm[2].toUpperCase()) throw new Error("Lớp không thể tự dự phòng: " + primaryCode);
+    const rawLabel = bm[4].trim();
+    const sameTime = /\(cùng giờ\)\s*$/i.test(rawLabel);
+    const label = rawLabel.replace(/\s*\(cùng giờ\)\s*$/i, "").trim();
+    backupMap.set(primaryCode, {
+      code: bm[2].toUpperCase(),
+      slots: Number(bm[3]),
+      label,
+      sameTime,
+    });
+  }
+
   const seen = new Set(), subjects = new Set();
   const rows = data.map(line => {
     const legacy = header?.[1] === "1";
@@ -449,20 +536,88 @@ export function parseRegistrationTxt(text) {
       : line.match(/^([A-Z0-9._-]{9,})\s*@([1-9]\d*)$/i);
     if (!match || !Number.isSafeInteger(Number(match.at(-1)))) throw new Error("Sai định dạng dòng: " + line);
     const code = match[1].toUpperCase();
-    const subject = legacy ? match[2].toUpperCase() : "";
+    const subject = legacy ? splitCourseCode(match[2]).display : "";
     if (seen.has(code) || (subject && subjects.has(subject))) {
       throw new Error("Trùng mã lớp hoặc môn trong TXT: " + line);
     }
     seen.add(code);
     subjects.add(subject);
-    return { code, subject, slots: Number(match.at(-1)), sessions: [] };
+    const backupInfo = backupMap.get(code);
+    const options = backupInfo
+      ? [{ code: backupInfo.code, subject, label: backupInfo.label, slots: backupInfo.slots, sessions: [], sameTime: backupInfo.sameTime }]
+      : [];
+    return {
+      code,
+      subject,
+      slots: Number(match.at(-1)),
+      sessions: [],
+      fromTxt: true,
+      options,
+      ...(backupInfo?.sameTime ? { backup: backupInfo.code } : {}),
+    };
   });
+  for (const [primary, backup] of backupMap) {
+    if (!seen.has(primary)) throw new Error("Không tìm thấy lớp chính trong TXT: " + primary);
+    if (seen.has(backup.code)) throw new Error("Mã dự phòng trùng lớp chính: " + backup.code);
+  }
   return { term, rows: rows.sort((a, b) => a.slots - b.slots) };
+}
+
+/**
+ * Finds a higher-slot backup option for low-slot classes in a scheduled combo,
+ * prioritizing options with the exact same weekly schedule first.
+ */
+export function findBackupsForCombo(combo, courseResults = [], lowSlotThreshold = 5) {
+  const backups = new Map();
+  if (!combo?.length || !courseResults?.length) return backups;
+
+  const bySubject = new Map();
+  for (const cls of combo) {
+    if (!cls.regCode) continue;
+    const prev = bySubject.get(cls.courseCode);
+    const sessions = cls.sessions || [];
+    if (!prev) {
+      bySubject.set(cls.courseCode, {
+        code: cls.regCode,
+        subject: cls.courseCode,
+        slots: cls.slotsLeft,
+        sessions: [...sessions],
+      });
+    } else {
+      prev.slots = Math.min(prev.slots ?? Infinity, cls.slotsLeft ?? Infinity);
+      prev.sessions.push(...sessions);
+    }
+  }
+
+  const queueItems = [...bySubject.values()];
+  for (const item of queueItems) {
+    if (!Number.isFinite(item.slots) || item.slots > lowSlotThreshold) continue;
+    const courseResult = courseResults.find((r) => sameSubject(r.courseCode, item.subject));
+    if (!courseResult) continue;
+
+    const candidates = registrationChoices(courseResult)
+      .filter((choice) => choice.slots > item.slots && allowedBackup(item, choice, queueItems))
+      .sort((a, b) => {
+        const sameA = sameSchedule(item.sessions, a.sessions) ? 1 : 0;
+        const sameB = sameSchedule(item.sessions, b.sessions) ? 1 : 0;
+        return sameB - sameA || b.slots - a.slots;
+      });
+
+    if (candidates.length) {
+      const best = candidates[0];
+      backups.set(item.code, {
+        ...best,
+        sameTime: sameSchedule(item.sessions, best.sessions),
+      });
+    }
+  }
+
+  return backups;
 }
 
 // Xuất file .xlsx đồng bộ với UI bảng tọa độ XY: cột A là khung giờ (Y), các cột sau là Thứ (X),
 // nội dung từng ô trình bày giống card lịch học của app nhà trường; mã ĐK và số slot còn ghi ở phần ghi chú dưới bảng.
-export function buildExcelExport(combinations) {
+export function buildExcelExport(combinations, backups = new Map()) {
   const escapeXml = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
   const dayNames = { 2: "Thứ 2", 3: "Thứ 3", 4: "Thứ 4", 5: "Thứ 5", 6: "Thứ 6", 7: "Thứ 7", 8: "Chủ nhật" };
   const formatMin = (totalMin) => `${String(Math.floor(totalMin / 60)).padStart(2, "0")}:${String(totalMin % 60).padStart(2, "0")}`;
@@ -529,6 +684,7 @@ export function buildExcelExport(combinations) {
     noteRows.push([]);
     noteRows.push(["Ghi chú:"]);
     const plan = registrationPlan(combo);
+    const printedBackups = new Set();
     for (const c of combo) {
       const slotsText = c.slotsLeft != null ? `còn ${c.slotsLeft} slot` : "không rõ slot";
       const regText = c.regCode ? `Mã ĐK: ${c.regCode}` : "chưa có mã ĐK";
@@ -536,6 +692,13 @@ export function buildExcelExport(combinations) {
       const index = plan.findIndex(row => row.code === c.regCode);
       const priority = index < 0 ? "" : " | Ưu tiên " + (index + 1) + " (@" + plan[index].slots + ")";
       noteRows.push([`${c.className}${typeText}: ${slotsText} | ${regText}` + priority]);
+
+      const backup = c.regCode ? backups.get(c.regCode) : null;
+      if (backup && !printedBackups.has(c.regCode)) {
+        printedBackups.add(c.regCode);
+        const sameTag = backup.sameTime ? " (cùng giờ)" : "";
+        noteRows.push([`  ↳ Backup${sameTag}: ${backup.label} | còn ${backup.slots} slot | Mã ĐK: ${backup.code}`]);
+      }
     }
   }
 
@@ -589,8 +752,8 @@ export function buildExcelExport(combinations) {
   return createStoredZip(files);
 }
 
-export async function buildScheduleBundle(combinations, txt) {
-  const bytes = await buildExcelExport(combinations).arrayBuffer();
+export async function buildScheduleBundle(combinations, txt, backups = new Map()) {
+  const bytes = await buildExcelExport(combinations, backups).arrayBuffer();
   return createStoredZip([
     ["lich_hoc_dtu.xlsx", new Uint8Array(bytes)],
     ["dang_ky_dtu.txt", txt],
