@@ -9,25 +9,12 @@ export function detectTermByDate(date = new Date()) {
   const day = date.getDate();
 
   if (month === 12 || month <= 4 || (month === 5 && day <= 10)) {
-    return { termOrder: 2, label: "Học kỳ 2 (đầu T12 – đầu T5)" };
+    return 2;
   }
 
   if ((month === 5 && day >= 11) || month === 6 || (month === 7 && day <= 20)) {
-    return { termOrder: 3, label: "Học kỳ Hè (giữa T5 – giữa T7)" };
+    return 3;
   }
 
-  return { termOrder: 1, label: "Học kỳ 1 (T8 – cuối T11)" };
-}
-
-/**
- * Computes MyDTU semesterId from yearId and termOrder (1, 2, 3),
- * matching MyDTU's DB pattern (e.g. year 65 -> Hè 68; year 74 -> HK2 76).
- */
-export function inferSemesterId(yearId, termOrder) {
-  const y = Number(yearId);
-  const t = Number(termOrder);
-  if (!Number.isFinite(y) || y <= 0 || ![1, 2, 3].includes(t)) {
-    return "";
-  }
-  return String(y + t);
+  return 1;
 }

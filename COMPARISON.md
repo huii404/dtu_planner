@@ -1,5 +1,7 @@
 # So sánh 2 phiên bản: `Helper-DTU` (v1.0) vs `dtu-tchi` (v2.0.0)
 
+> Tài liệu lịch sử cho phiên bản 1.0 và 2.0.0. Để sử dụng DTU Planner, xem [hướng dẫn hiện tại](README.md).
+
 Tài liệu này đối chiếu chi tiết giữa mã nguồn gốc (`Helper-DTU`) và bản nâng cấp (`dtu-tchi`) để thuận tiện kiểm tra và khoanh vùng lỗi (debug) khi chạy thực tế trên cổng **MyDTU** (ASP.NET WebForms C#).
 
 ---

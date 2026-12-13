@@ -1,6 +1,12 @@
 import { encryptRegistrationPara } from "./helper/crypto.js";
 import { initToolsTab, loadToolsOptions } from "./tools.js";
-import { registrationChoices, allowedBackup, sameSchedule, sameSubject, parseRegistrationTxt } from "./helper/courseSearch.js";
+import {
+  registrationChoices,
+  allowedBackup,
+  sameSchedule,
+  sameSubject,
+  parseRegistrationTxt,
+} from "./helper/courseSearch.js";
 
 let queueRestoreVersion = 0;
 
@@ -17,7 +23,7 @@ function context() {
 function queueKey() {
   const { studentId, curriculumId, yearid, semesterid } = context();
   const values = [studentId, curriculumId, yearid, semesterid];
-  return values.every(value => /^\d+$/.test(value)) ? "queue:v1:" + values.join(":") : "";
+  return values.every((value) => /^\d+$/.test(value)) ? "queue:v1:" + values.join(":") : "";
 }
 
 function draftKey() {
@@ -27,12 +33,16 @@ function draftKey() {
 function updateContextView() {
   const { yearid, semesterid, studentId, curriculumId } = context();
   const summary = [
-    yearid && semesterid ? "Năm học " + yearid + " · Học kỳ " + semesterid : "Nạp TXT có học kỳ hoặc chọn lịch ở Tiện ích.",
-    studentId && "SV " + studentId, curriculumId && "Đã nhận diện khung MyDTU",
+    yearid && semesterid
+      ? "Năm học " + yearid + " · Học kỳ " + semesterid
+      : "Nạp TXT có học kỳ hoặc chọn lịch ở Tiện ích.",
+    studentId && "SV " + studentId,
+    curriculumId && "Đã nhận diện khung MyDTU",
   ].filter(Boolean);
   if (state.ambiguousTerm) summary.push("Có nhiều học kỳ. Hãy mở đúng trang đăng ký MyDTU rồi mở lại popup.");
   else if (!state.isDtu) summary.push("Mở tab MyDTU đang đăng nhập để tiếp tục.");
-  else if (!curriculumId) summary.push("Chưa đọc được mã khung. Mở trang MyDTU có nút Đăng ký lớp rồi tải lại trang.");
+  else if (!curriculumId)
+    summary.push("Chưa đọc được mã khung. Mở trang MyDTU có nút Đăng ký lớp rồi tải lại trang.");
   else if (!studentId || !yearid || !semesterid) summary.push("Thiếu thông tin đăng ký, chưa thể gửi.");
   else if (!state.key || state.key !== queueKey()) summary.push("Đang nạp hàng đợi cho sinh viên này.");
   el("context-summary").textContent = summary.join(" · ");
@@ -42,16 +52,35 @@ function updateContextView() {
 
 function lockForm(busy, { keepStudentIdEnabled = false } = {}) {
   state.isBusy = busy;
-  for (const id of ["student-id", "restore-draft",
-    "btn-import-txt", "btn-register-all", "btn-load-captcha", "captcha-input", "retry-count",
-    "sort-slots", "dashboard"]) {
+  for (const id of [
+    "student-id",
+    "restore-draft",
+    "btn-import-txt",
+    "btn-register-all",
+    "btn-load-captcha",
+    "captcha-input",
+    "retry-count",
+    "sort-slots",
+    "dashboard",
+  ]) {
     el(id).disabled = busy;
   }
   if (keepStudentIdEnabled) el("student-id").disabled = false;
-  el("btn-register-all").disabled = busy || state.ambiguousTerm || !state.key || state.key !== queueKey() || !state.isDtu ||
-    !["studentId", "curriculumId", "yearid", "semesterid"].every(key => /^\d+$/.test(context()[key] || ""));
-  el("btn-load-captcha").disabled = busy || !state.isDtu || !state.courses.length ||
-    !context().studentId || !context().curriculumId || !context().yearid || !context().semesterid;
+  el("btn-register-all").disabled =
+    busy ||
+    state.ambiguousTerm ||
+    !state.key ||
+    state.key !== queueKey() ||
+    !state.isDtu ||
+    !["studentId", "curriculumId", "yearid", "semesterid"].every((key) => /^\d+$/.test(context()[key] || ""));
+  el("btn-load-captcha").disabled =
+    busy ||
+    !state.isDtu ||
+    !state.courses.length ||
+    !context().studentId ||
+    !context().curriculumId ||
+    !context().yearid ||
+    !context().semesterid;
   updateContextView();
   renderCourses();
 }
@@ -67,8 +96,11 @@ async function restoreQueue(initial = false) {
     const draft = (await chrome.storage.session.get(draftKey()))[draftKey()];
     if (restoreVersion !== queueRestoreVersion) return;
     const ctx = context();
-    const matches = draft?.courses.length && ["yearid", "semesterid", "studentId"].every(field =>
-      !draft[field] || !ctx[field] || draft[field] === ctx[field]);
+    const matches =
+      draft?.courses.length &&
+      ["yearid", "semesterid", "studentId"].every(
+        (field) => !draft[field] || !ctx[field] || draft[field] === ctx[field]
+      );
     if (initial && matches) {
       el("year-id").value ||= draft.yearid || "";
       el("semester-id").value ||= draft.semesterid || "";
@@ -138,7 +170,7 @@ async function sendToTab(payload) {
 async function savePrefs() {
   for (const item of state.courses) {
     if (!item.backup || ["running", "ok", "unknown"].includes(item.status)) continue;
-    const choice = item.options?.find(option => option.code === item.backup);
+    const choice = item.options?.find((option) => option.code === item.backup);
     if (!allowedBackup(item, choice, state.courses)) item.backup = "";
   }
   const key = queueKey();
@@ -149,13 +181,21 @@ async function savePrefs() {
   state.key = key;
   await chrome.storage.local.set({
     // Server messages may contain personal data. Keep only local fields and short outcome codes.
-    [key]: state.courses.map(({ message, ...data }) => data),
+    [key]: state.courses.map((course) => {
+      const data = { ...course };
+      delete data.message;
+      return data;
+    }),
   });
 }
 
 async function mergeDraft(courses) {
-  const additions = courses.filter(item => !state.courses.some(existing =>
-    existing.code === item.code || sameSubject(existing.subject, item.subject)));
+  const additions = courses.filter(
+    (item) =>
+      !state.courses.some(
+        (existing) => existing.code === item.code || sameSubject(existing.subject, item.subject)
+      )
+  );
   state.courses.push(...additions);
   await savePrefs();
   await chrome.storage.session.remove(draftKey());
@@ -180,7 +220,7 @@ async function syncTerm(term) {
 }
 
 function saveChanges() {
-  savePrefs().catch(err => showBanner("error", err.message));
+  savePrefs().catch((err) => showBanner("error", err.message));
 }
 
 function moveCourse(item, delta) {
@@ -202,12 +242,22 @@ function sortBySlots() {
 function renderCourses() {
   const list = el("course-list");
   list.innerHTML = "";
-  const done = state.courses.filter(item => item.status === "ok").length;
+  const done = state.courses.filter((item) => item.status === "ok").length;
   el("progress").textContent = "Đã đăng ký " + done + "/" + state.courses.length;
-  el("history").textContent = state.courses.flatMap(item => item.history || [])
-    .sort((a, b) => b.time - a.time)
-    .map(entry => [new Date(entry.time).toLocaleString("vi-VN"), entry.code, entry.kind,
-      entry.ms + " ms", ...(entry.stages || [])].join(" · ")).join("\n") || "Chưa có lượt đăng ký.";
+  el("history").textContent =
+    state.courses
+      .flatMap((item) => item.history || [])
+      .sort((a, b) => b.time - a.time)
+      .map((entry) =>
+        [
+          new Date(entry.time).toLocaleString("vi-VN"),
+          entry.code,
+          entry.kind,
+          entry.ms + " ms",
+          ...(entry.stages || []),
+        ].join(" · ")
+      )
+      .join("\n") || "Chưa có lượt đăng ký.";
 
   for (const item of state.courses) {
     const li = document.createElement("li");
@@ -220,9 +270,7 @@ function renderCourses() {
     codeDiv.title = item.subject || "Mã đăng ký lớp";
 
     const statusDiv = document.createElement("div");
-    statusDiv.className = `course-status ${
-      item.status === "ok" ? "ok" : item.status === "err" ? "err" : ""
-    }`;
+    statusDiv.className = `course-status ${item.status === "ok" ? "ok" : item.status === "err" ? "err" : ""}`;
     statusDiv.textContent = item.message || "Chờ đăng ký";
 
     info.append(codeDiv, statusDiv);
@@ -241,10 +289,25 @@ function renderCourses() {
         if (!valid && item.backup === option.code && item.status !== "running") item.backup = "";
         choice.disabled = !valid;
         const times = option.sessions?.length
-          ? option.sessions.map(s => (s.day === 8 ? "CN" : "T" + s.day) + " " +
-              [s.startMin, s.endMin].map(m => Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0")).join("–")).join(", ")
-          : (option.sameTime ? "Cùng giờ lớp chính" : "trùng hoặc thiếu lịch");
-        choice.textContent = "Dự phòng " + option.label + " · " + option.code + " · " +
+          ? option.sessions
+              .map(
+                (s) =>
+                  (s.day === 8 ? "CN" : "T" + s.day) +
+                  " " +
+                  [s.startMin, s.endMin]
+                    .map((m) => Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0"))
+                    .join("–")
+              )
+              .join(", ")
+          : option.sameTime
+            ? "Cùng giờ lớp chính"
+            : "trùng hoặc thiếu lịch";
+        choice.textContent =
+          "Dự phòng " +
+          option.label +
+          " · " +
+          option.code +
+          " · " +
           (valid ? times : "trùng hoặc thiếu lịch");
         select.append(choice);
       }
@@ -284,7 +347,9 @@ function renderCourses() {
       reconcile.disabled = state.isBusy;
       reconcile.textContent = "Đối chiếu";
       reconcile.addEventListener("click", () => {
-        const answer = prompt("Kiểm tra " + item.code + " trên MyDTU. Nhập 1 nếu đã đăng ký, 0 nếu chắc chắn chưa đăng ký.");
+        const answer = prompt(
+          "Kiểm tra " + item.code + " trên MyDTU. Nhập 1 nếu đã đăng ký, 0 nếu chắc chắn chưa đăng ký."
+        );
         if (answer !== "1" && answer !== "0") return;
         item.status = answer === "1" ? "ok" : "pending";
         item.message = answer === "1" ? "Đã đăng ký" : "Chờ đăng ký";
@@ -310,21 +375,33 @@ function addCourseCodes(rawText, choices = []) {
     .map((s) => s.trim())
     .filter(Boolean);
 
-  if (choices.some(choice => codes.includes(choice.code) && state.courses.some(c =>
-      (sameSubject(c.subject, choice.subject) && c.code !== choice.code) ||
-      (c.code === choice.code && c.subject && choice.subject && !sameSubject(c.subject, choice.subject))))) {
+  if (
+    choices.some(
+      (choice) =>
+        codes.includes(choice.code) &&
+        state.courses.some(
+          (c) =>
+            (sameSubject(c.subject, choice.subject) && c.code !== choice.code) ||
+            (c.code === choice.code && c.subject && choice.subject && !sameSubject(c.subject, choice.subject))
+        )
+    )
+  ) {
     showBanner("warn", "Đã có lớp khác cùng môn hoặc mã lớp không khớp. Kiểm tra hàng đợi trước khi nạp.");
     return -1;
   }
   let added = 0;
   let updated = false;
   for (const code of codes) {
-    const existing = state.courses.find(c => c.code === code);
-    const primary = choices.find(choice => choice.code === code);
+    const existing = state.courses.find((c) => c.code === code);
+    const primary = choices.find((choice) => choice.code === code);
     const options = primary?.options?.length
       ? primary.options
-      : (primary ? choices.filter(choice => sameSubject(choice.subject, primary.subject) &&
-          choice.code !== code && choice.sessions.length) : []);
+      : primary
+        ? choices.filter(
+            (choice) =>
+              sameSubject(choice.subject, primary.subject) && choice.code !== code && choice.sessions.length
+          )
+        : [];
     if (!existing) {
       state.courses.push({ ...primary, code, options, status: "pending", message: "Chờ đăng ký" });
       added++;
@@ -333,19 +410,27 @@ function addCourseCodes(rawText, choices = []) {
       existing.slots = primary.slots;
       if (primary.fromTxt) {
         existing.fromTxt = true;
-        existing.options = options.map(option => ({ ...option, subject: existing.subject || option.subject }));
+        existing.options = options.map((option) => ({
+          ...option,
+          subject: existing.subject || option.subject,
+        }));
         existing.backup = primary.backup || "";
       } else if (primary.label) {
         Object.assign(existing, primary, { options });
-        if (!options.some(o => o.code === existing.backup)) existing.backup = "";
+        if (!options.some((o) => o.code === existing.backup)) existing.backup = "";
       }
       updated = true;
     }
   }
 
   for (const item of state.courses) {
-    if (!item.backup && item.options?.length && Number.isFinite(item.slots) && item.slots <= 5 &&
-        !["ok", "unknown"].includes(item.status)) {
+    if (
+      !item.backup &&
+      item.options?.length &&
+      Number.isFinite(item.slots) &&
+      item.slots <= 5 &&
+      !["ok", "unknown"].includes(item.status)
+    ) {
       const bestBackup = [...item.options]
         .filter((opt) => (opt.slots ?? 0) > item.slots && allowedBackup(item, opt, state.courses))
         .sort((a, b) => {
@@ -367,7 +452,7 @@ function addCourseCodes(rawText, choices = []) {
   return added;
 }
 
-async function loadCaptcha({ refreshOnly = false } = {}) {
+async function loadCaptcha() {
   clearBanner();
   const targetCourse = state.courses.find((c) => c.status !== "ok") || state.courses[0];
 
@@ -411,13 +496,16 @@ async function registerWithRetry(course, params, maxRetries, stages) {
   for (let attempt = 0; ; attempt++) {
     try {
       const res = await sendToTab({
-        type: "REGISTER_CLASS", classRegCode: course.code, encryptedPara, context: context(),
+        type: "REGISTER_CLASS",
+        classRegCode: course.code,
+        encryptedPara,
+        context: context(),
       });
       if (!res?.kind) return { kind: "unknown", message: "Cần tải lại tab MyDTU." };
       if (res.timings?.temp != null) stages.push("Temp " + res.timings.temp + " ms");
       if (res.timings?.add != null) stages.push("Add " + res.timings.add + " ms");
       if (res.kind !== "temp" || !res.retryable || attempt >= maxRetries) return res;
-      await new Promise(resolve => setTimeout(resolve, 400));
+      await new Promise((resolve) => setTimeout(resolve, 400));
     } catch (err) {
       return { kind: "unknown", message: err.message };
     }
@@ -433,8 +521,10 @@ async function submitCourse(course, params, maxRetries, original = null) {
   const stages = [];
   const result = await registerWithRetry(course, params, maxRetries, stages);
   const time = Date.now();
-  course.history = [...(course.history || []),
-    { time, code: course.code, kind: result.kind, ms: time - start, stages }].slice(-20);
+  course.history = [
+    ...(course.history || []),
+    { time, code: course.code, kind: result.kind, ms: time - start, stages },
+  ].slice(-20);
   course.status = result.ok ? "ok" : result.kind === "unknown" ? "unknown" : "err";
   course.message = result.message;
   if (original) {
@@ -458,11 +548,11 @@ async function handleRegisterAll() {
     showBanner("warn", "Kiểm tra thông tin sinh viên và học kỳ.");
     return;
   }
-  if (state.courses.some(course => !course.code || !/^[A-Z0-9._-]{9,}$/i.test(course.code))) {
+  if (state.courses.some((course) => !course.code || !/^[A-Z0-9._-]{9,}$/i.test(course.code))) {
     showBanner("error", "Danh sách có mã chưa phải mã đăng ký dài. Nạp lại TXT xuất từ Tiện ích.");
     return;
   }
-  if (state.courses.some(c => c.status === "unknown")) {
+  if (state.courses.some((c) => c.status === "unknown")) {
     showBanner("warn", "Hãy đối chiếu các lớp chưa rõ kết quả trên MyDTU trước.");
     return;
   }
@@ -475,10 +565,7 @@ async function handleRegisterAll() {
   const maxRetries = Math.trunc(Math.max(0, Math.min(5, Number(el("retry-count").value) || 0)));
 
   if (!studentId || !curriculumId || !yearId || !semesterId) {
-    showBanner(
-      "error",
-      "Thiếu Mã sinh viên, Mã khung chương trình, Mã năm học hoặc Mã học kỳ."
-    );
+    showBanner("error", "Thiếu Mã sinh viên, Mã khung chương trình, Mã năm học hoặc Mã học kỳ.");
     return;
   }
   if (!captcha) {
@@ -507,7 +594,7 @@ async function handleRegisterAll() {
       const params = { studentId, curriculumId, yearId, semesterId, captcha };
       let result = await submitCourse(course, params, maxRetries);
       if (result.kind === "full" && course.backup) {
-        const choice = course.options.find(option => option.code === course.backup);
+        const choice = course.options.find((option) => option.code === course.backup);
         if (allowedBackup(course, choice, state.courses)) {
           const original = { ...course };
           Object.assign(course, choice);
@@ -528,10 +615,7 @@ async function handleRegisterAll() {
     if (successCount === pendingCourses.length) {
       showBanner("success", `Đăng ký thành công ${successCount}/${pendingCourses.length} môn.`);
     } else {
-      showBanner(
-        "warn",
-        `Hoàn tất: ${successCount}/${pendingCourses.length} môn thành công.`
-      );
+      showBanner("warn", `Hoàn tất: ${successCount}/${pendingCourses.length} môn thành công.`);
     }
   } catch (err) {
     showBanner("error", err.message);
@@ -544,7 +628,7 @@ async function handleRegisterAll() {
     }
     lockForm(false);
     if (refresh) {
-      await loadCaptcha({ refreshOnly: true });
+      await loadCaptcha();
       if (el("img-captcha").getAttribute("src")) showBanner("warn", "Nhập lại Captcha để tiếp tục.");
     }
   }
@@ -591,8 +675,9 @@ async function openDashboard() {
 async function init(params = new URLSearchParams()) {
   setupTabs();
   const source = params.get("source");
-  const tab = source ? await chrome.tabs.get(Number(source)) :
-    (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  const tab = source
+    ? await chrome.tabs.get(Number(source))
+    : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   const handoff = params.get("handoff");
   let previous;
   if (source) {
@@ -638,7 +723,9 @@ async function init(params = new URLSearchParams()) {
       const res = await sendToTab({ type: "GET_CONTEXT" });
       if (res?.ok) {
         state.ambiguousTerm = !!res.data.ambiguousTerm;
-        state.detected = Object.fromEntries(Object.entries(res.data).filter(([, value]) => value && /^\d+$/.test(value)));
+        state.detected = Object.fromEntries(
+          Object.entries(res.data).filter(([, value]) => value && /^\d+$/.test(value))
+        );
         state.tabUrl = res.data.url || state.tabUrl;
         const pageUrl = new URL(state.tabUrl);
         state.detected.yearid ||= pageUrl.searchParams.get("yearid") || "";
@@ -647,7 +734,8 @@ async function init(params = new URLSearchParams()) {
         el("semester-id").value = state.detected.semesterid;
         const studentId = state.detected.studentId;
         if (!studentId) {
-          el("student-id").value = previous?.studentId || (await chrome.storage.local.get("studentId")).studentId || "";
+          el("student-id").value =
+            previous?.studentId || (await chrome.storage.local.get("studentId")).studentId || "";
         } else if (previous?.studentId && previous.studentId !== studentId) {
           showBanner("warn", "Thông tin trên MyDTU khác popup. Hãy kiểm tra lại.");
         }
@@ -675,10 +763,10 @@ async function init(params = new URLSearchParams()) {
     window.clearTimeout(studentIdDebounce);
     studentIdDebounce = window.setTimeout(() => {
       const studentId = el("student-id").value.trim();
-      const remember = /^d+$/.test(studentId)
+      const remember = /^\d+$/.test(studentId)
         ? chrome.storage.local.set({ studentId })
         : chrome.storage.local.remove("studentId");
-      remember.catch(err => showBanner("error", err.message));
+      remember.catch((err) => showBanner("error", err.message));
       restoreQueue();
     }, 300);
   });
@@ -698,18 +786,25 @@ async function init(params = new URLSearchParams()) {
       }
       const parsed = parseRegistrationTxt(text);
       const url = new URL(state.tabUrl || "https://mydtu.duytan.edu.vn/");
-      const pageTerm = { year: url.searchParams.get("yearid") || "", semester: url.searchParams.get("semesterid") || "" };
+      const pageTerm = {
+        year: url.searchParams.get("yearid") || "",
+        semester: url.searchParams.get("semesterid") || "",
+      };
       if (parsed?.term) await syncTerm(parsed.term);
       else if (pageTerm.year && pageTerm.semester) await syncTerm(pageTerm);
       const plan = parsed?.rows;
-      const codes = plan
-        ? plan.map(row => row.code).join(",")
-        : text.replace(/^\uFEFF/, "");
+      const codes = plan ? plan.map((row) => row.code).join(",") : text.replace(/^\uFEFF/, "");
       const added = addCourseCodes(codes, plan);
       if (added < 0) return;
       if (plan) {
-        showBanner("success", "Đã đọc " + plan.length + " mã theo số chỗ, thêm " + added +
-          " lớp. Bấm Ít chỗ trước để sắp lại toàn bộ hàng đợi.");
+        showBanner(
+          "success",
+          "Đã đọc " +
+            plan.length +
+            " mã theo số chỗ, thêm " +
+            added +
+            " lớp. Bấm Ít chỗ trước để sắp lại toàn bộ hàng đợi."
+        );
         return;
       }
       showBanner(
@@ -740,11 +835,11 @@ async function init(params = new URLSearchParams()) {
       }
       const choices = results.flatMap(registrationChoices);
       for (const row of plan) {
-        const choice = choices.find(item => item.code === row.code);
+        const choice = choices.find((item) => item.code === row.code);
         if (choice) choice.slots = row.slots;
         else choices.push({ ...row, sessions: [] });
       }
-      const added = addCourseCodes(plan.map(row => row.code).join(","), choices);
+      const added = addCourseCodes(plan.map((row) => row.code).join(","), choices);
       if (added < 0) return;
       el("tab-btn-reg").click();
       showBanner("success", `Đã nạp ${added} mã lớp từ Tổ hợp #${idx + 1}.`);
@@ -753,13 +848,24 @@ async function init(params = new URLSearchParams()) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  const { name, version } = chrome.runtime.getManifest();
+  document.querySelector(".app-version").textContent = "v" + version;
+  document.querySelector(".footer").textContent = name + " · v" + version;
   const params = new URLSearchParams(location.search);
   // Keep a single queue editor across the popup and extension tabs.
   const options = params.has("source") ? { signal: AbortSignal.timeout(3000) } : { ifAvailable: true };
-  navigator.locks.request("dtu-queue", options, async lock => {
-    if (!lock) return showBanner("warn", "Trang đăng ký đang mở. Hãy tiếp tục ở trang đó.");
-    await init(params);
-    await new Promise(resolve => window.addEventListener("pagehide", resolve, { once: true }));
-  }).catch(err => showBanner("error", err.name === "TimeoutError"
-    ? "Đã có trang đăng ký khác đang mở." : "Không mở được trang đăng ký. " + err.message));
+  navigator.locks
+    .request("dtu-queue", options, async (lock) => {
+      if (!lock) return showBanner("warn", "Trang đăng ký đang mở. Hãy tiếp tục ở trang đó.");
+      await init(params);
+      await new Promise((resolve) => window.addEventListener("pagehide", resolve, { once: true }));
+    })
+    .catch((err) =>
+      showBanner(
+        "error",
+        err.name === "TimeoutError"
+          ? "Đã có trang đăng ký khác đang mở."
+          : "Không mở được trang đăng ký. " + err.message
+      )
+    );
 });

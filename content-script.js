@@ -12,8 +12,9 @@ let resumeAt = 0;
 
 async function fetchWithTimeout(url, options = {}, read = null) {
   if (Date.now() < resumeAt) {
-    throw Object.assign(new Error("MyDTU yêu cầu chờ đến " + new Date(resumeAt).toLocaleString("vi-VN")),
-      { kind: "rate_limit" });
+    throw Object.assign(new Error("MyDTU yêu cầu chờ đến " + new Date(resumeAt).toLocaleString("vi-VN")), {
+      kind: "rate_limit",
+    });
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -49,14 +50,18 @@ async function fetchWithTimeout(url, options = {}, read = null) {
 }
 
 async function postPageMethod(url, bodyObj) {
-  return fetchWithTimeout(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "X-Requested-With": "XMLHttpRequest",
+  return fetchWithTimeout(
+    url,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      body: JSON.stringify(bodyObj),
     },
-    body: JSON.stringify(bodyObj),
-  }, response => response.json());
+    (response) => response.json()
+  );
 }
 
 function arrayBufferToBase64(buffer) {
@@ -96,7 +101,12 @@ function extractPageContext() {
         if (linkUrl.origin !== window.location.origin) continue;
         const s = linkUrl.searchParams.get("semesterid");
         const y = linkUrl.searchParams.get("yearid");
-        if (/^\d+$/.test(s) && /^\d+$/.test(y) && (!semesterid || semesterid === s) && (!yearid || yearid === y)) {
+        if (
+          /^\d+$/.test(s) &&
+          /^\d+$/.test(y) &&
+          (!semesterid || semesterid === s) &&
+          (!yearid || yearid === y)
+        ) {
           const terms = /home_registeredall/i.test(linkUrl.href) ? registration : fallback;
           terms.set(y + ":" + s, { yearid: y, semesterid: s });
         }
@@ -114,8 +124,7 @@ function extractPageContext() {
 
   // Try common ASP.NET DOM patterns on MyDTU registration pages
   const regTriggers = document.querySelectorAll(
-    // The original Helper-DTU documentation screenshot shows MyDTU uses Add_Click(...).
-    // Include that exact handler name; looking only for AddClass/DangKy misses its arguments.
+    // MyDTU also uses Add_Click for the registration button.
     "[onclick*='Add_Click'], [onclick*='AddClass'], [onclick*='DangKy'], a[href*='AddClass']"
   );
   for (const el of regTriggers) {
@@ -142,7 +151,7 @@ function extractPageContext() {
   if (!curriculumId) {
     const hiddenCurr = document.querySelector(
       "input[type='hidden'][id*='Curriculum' i], input[type='hidden'][name*='Curriculum' i], " +
-      "select[id*='Curriculum' i], input[id*='Curriculum' i]"
+        "select[id*='Curriculum' i], input[id*='Curriculum' i]"
     );
     if (hiddenCurr?.value) {
       curriculumId = hiddenCurr.value.trim();
@@ -170,9 +179,9 @@ async function handleLoadCaptcha(classRegCode) {
 
   // 2. Initialize captcha in Session
   const loadUrl = `${ENDPOINTS.loadCaptcha}?cdate=${formatCdate()}`;
-  await fetchWithTimeout(loadUrl, {}, response => response.text());
+  await fetchWithTimeout(loadUrl, {}, (response) => response.text());
   const imgUrl = ENDPOINTS.captchaImg + "?t=" + Date.now();
-  const buffer = await fetchWithTimeout(imgUrl, {}, response => response.arrayBuffer());
+  const buffer = await fetchWithTimeout(imgUrl, {}, (response) => response.arrayBuffer());
   const base64 = arrayBufferToBase64(buffer);
   return {
     ok: true,
@@ -196,8 +205,10 @@ function classifyResult(raw) {
   if (/^(?:đăng ký(?: (?:môn học|lớp))? )?thành công[.!]?$/iu.test(message)) {
     return { ok: true, kind: "ok", message };
   }
-  if (/captcha|mã xác nhận|mã xác thực/iu.test(message) &&
-      /sai|không (?:đúng|hợp lệ|chính xác)|hết hạn|invalid|expired/iu.test(message)) {
+  if (
+    /captcha|mã xác nhận|mã xác thực/iu.test(message) &&
+    /sai|không (?:đúng|hợp lệ|chính xác)|hết hạn|invalid|expired/iu.test(message)
+  ) {
     return { ok: false, kind: "captcha", message };
   }
   if (/đăng nhập|hết phiên|phiên .*hết hạn/iu.test(message)) {
@@ -217,9 +228,13 @@ async function handleRegisterClass({ classRegCode, encryptedPara, context }, tim
   if (current.ambiguousTerm) {
     return { ok: false, kind: "context", message: "Có nhiều học kỳ. Hãy mở đúng trang đăng ký trên MyDTU." };
   }
-  if (!context || /signin\.aspx/i.test(current.url) ||
-      ["studentId", "curriculumId", "yearid", "semesterid"].some(key =>
-        current[key] && current[key] !== context[key])) {
+  if (
+    !context ||
+    /signin\.aspx/i.test(current.url) ||
+    ["studentId", "curriculumId", "yearid", "semesterid"].some(
+      (key) => current[key] && current[key] !== context[key]
+    )
+  ) {
     return { ok: false, kind: "context", message: "Thông tin MyDTU đã thay đổi. Kiểm tra lại." };
   }
   const start = Date.now();
@@ -229,8 +244,12 @@ async function handleRegisterClass({ classRegCode, encryptedPara, context }, tim
       return { ok: false, kind: "temp", message: "Temp không xác nhận mã lớp." };
     }
   } catch (err) {
-    return { ok: false, kind: err.kind || "temp", message: "Temp: " + err.message,
-      retryable: err.name === "AbortError" || err.name === "TypeError" };
+    return {
+      ok: false,
+      kind: err.kind || "temp",
+      message: "Temp: " + err.message,
+      retryable: err.name === "AbortError" || err.name === "TypeError",
+    };
   } finally {
     timings.temp = Date.now() - start;
   }

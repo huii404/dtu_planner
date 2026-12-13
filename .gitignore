@@ -2,4 +2,6 @@ quy_trinh/
 node_modules/
 .DS_Store
 Thumbs.db
-tests/ 
+tmp/pdfs/
+pdf_image/*
+img/guide/*

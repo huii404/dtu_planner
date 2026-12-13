@@ -1,63 +1,84 @@
-# DTU Credit Helper
+# DTU Planner
 
-Tra cứu lớp từ Courses, xếp lịch và quản lý hàng đợi đăng ký cá nhân trên MyDTU. Xem [Hướng dẫn đăng ký, nhật ký và xử lý lỗi](DANG_KY.md) trước khi sử dụng. Nút Đăng ký gửi yêu cầu thật từ phiên đăng nhập hiện tại.
+Tiện ích Chrome giúp sinh viên Duy Tân tra cứu lớp, xếp thời khóa biểu và chuẩn bị danh sách đăng ký trên MyDTU. Phiên bản 2.1.0.
 
-**[Sơ đồ cây chức năng, điều kiện và vị trí sửa code](SO_DO.md)**
+[Hướng dẫn PDF](output/pdf/DTU-Planner.pdf) · [Đăng ký và xử lý lỗi](DANG_KY.md) · [Sơ đồ mã nguồn](SO_DO.md)
+
+## Cài đặt
+
+- Tải mã nguồn từ GitHub bằng **Code > Download ZIP** rồi giải nén (nếu đã có bản sao Git, mở trực tiếp thư mục dự án).
+- Mở `chrome://extensions` (hoặc `coccoc://extensions`, `edge://extensions`), bật **Chế độ dành cho nhà phát triển** và chọn **Tải tiện ích đã giải nén**. Chọn đúng thư mục chứa `manifest.json`. Không cần chạy lệnh build.
+- Ghim **DTU Planner** lên thanh công cụ. Sau mỗi lần cập nhật, bấm **Tải lại** trên thẻ tiện ích rồi tải lại trang MyDTU.
+
+![Tải ZIP từ GitHub](img/guide/01_download_zip.png)
+![Tải tiện ích đã giải nén](img/guide/03_load_extension.png)
+
+## Tính năng
+
+- Tra cứu lớp theo năm học, học kỳ và mã môn. Đọc giờ, tuần, phòng, cơ sở, giảng viên và số chỗ còn tại thời điểm tra cứu.
+- Xếp lịch theo tổng tín chỉ và thứ tự ưu tiên. Ghép lý thuyết với thực hành, xét tuần hủy và ưu tiên cơ sở gần khi hai ca cách nhau tối đa 90 phút.
+- Giải thích môn bị loại, ví dụ hết chỗ, thiếu lớp cùng nhóm hoặc trùng giờ với một lớp đã chọn.
+- Xuất Excel để xem lịch, TXT để nạp mã đăng ký hoặc ZIP chứa cả hai tệp.
+- Sắp xếp hàng đợi theo số chỗ, chọn lớp dự phòng, lưu tiến độ và xem nhật ký từng lớp.
+
+## Trước khi sử dụng
+
+Đây là tiện ích độc lập. Hãy kiểm tra quy định của trường về công cụ bên thứ ba trước khi dùng. Nút Đăng ký gửi yêu cầu thật từ phiên MyDTU của bạn. Việc tìm lịch, tải tệp hoặc nạp danh sách chưa gửi đăng ký.
+
+## Xếp lịch
+
+- Mở DTU Planner, chọn tab **Tiện ích** (có thể tra cứu và xếp lịch từ bất kỳ tab nào, trước khi mở MyDTU) và kiểm tra **Năm học**, **Học kỳ**. Kỳ được gợi ý theo ngày nên có thể khác kỳ bạn muốn đăng ký.
+- Nhập mã môn cách nhau bằng dấu phẩy, ví dụ `POS 351, ENG 337, CS 464`. Hoặc bấm **.txt** để đọc tệp có một mã mỗi dòng. Dòng bắt đầu bằng `#` được bỏ qua.
+- Đặt môn quan trọng lên đầu và môn thay thế ở cuối. Có thể nhập danh sách 30–40 tín chỉ. Tiện ích tra cứu tất cả mã trước khi chọn lịch.
+- Bấm **Tìm & Xếp lịch**. Đọc tổng tín chỉ, các môn bị loại và lịch từng buổi. Bấm **Excel + TXT (.zip)** (giải nén để lấy file Excel và `dang_ky_dtu.txt`) hoặc **Excel** để xem lại trước khi nạp danh sách.
+
+![Giao diện 2 tab DTU Planner](img/guide/04_tabs_overview.png)
+![Nạp tệp mã môn .txt](img/guide/05_course_txt_and_import.png)
+![Kết quả xếp lịch đề xuất](img/guide/06_schedule_result.png)
 
 ## Giới hạn tín chỉ
 
-**Tìm & Xếp lịch** cho phép tối đa **19 tín chỉ** thông thường. Có thể chọn **một môn thể dục 1 tín chỉ** để đạt **20 tín chỉ**. Kiểm tra hạn mức cá nhân và các môn đã đăng ký trên MyDTU trước khi gửi.
+- Kỳ chính tối đa 19 tín chỉ, hoặc 20 khi có một môn thể dục 1 tín chỉ. Tiện ích nhận diện theo mã ES kèm số, trừ ES 100. Kỳ hè tối đa 11 tín chỉ.
+- Chỉ xếp môn có số tín chỉ nguyên từ 1 đến 4. Một cặp LEC và LAB cùng môn chỉ tính tín chỉ một lần. Không áp dụng học vượt hay hạn mức riêng của hệ quốc tế.
+- Tổng chỉ tính lịch vừa xếp. Hãy đối chiếu với môn đã đăng ký, hàng đợi cũ, môn tiên quyết và hạn mức cá nhân trên MyDTU.
 
-| Danh sách | Kết quả |
-|---|---|
-| 19 tín chỉ thường + 1 tín chỉ thường | Chọn tổ hợp tối đa 19 tín chỉ |
-| 19 tín chỉ thường + ES 101 (1 tín chỉ) | Cho phép 20 tín chỉ |
-| CS 464 gồm 2 LEC + 1 LAB | Tính 3 tín chỉ một lần |
+## Cách đọc kết quả
 
-Nguồn là ô bên cạnh **Số ĐVHT** trong trang chi tiết từng môn trên Courses. Môn chưa đọc được số tín chỉ sẽ bị bỏ qua và có thông báo. Nhận diện thể dục theo mã ES kèm số, đúng 1 tín chỉ, loại ES 100 (quốc phòng). Lớp dự phòng thay thế lớp chính nên không cộng thêm tín chỉ.
+- Nếu hiện 6/8 môn và 14/19 tín chỉ, hai môn chưa được chọn. Xem lý do từng môn trước khi bổ sung mã khác. Số 19 là trần của lịch, không phải số tín chắc chắn đạt được.
+- Hai lớp cùng giờ có thể học nếu khác tuần. Ví dụ lớp học tuần 21–30 và hủy tuần 26–28 sẽ còn tuần 21–25 và 29–30. Kiểm tra riêng lịch bù và dã ngoại trên trang trường.
+- Khi cùng tổng tín chỉ, môn đầu danh sách được ưu tiên. Nếu có cảnh báo giới hạn tìm kiếm, lịch có thể chưa tối ưu. Thử rút gọn danh sách rồi xếp lại.
 
-Tổng chỉ bao gồm lịch vừa xếp. Khi gộp nhiều lịch, nhập TXT hoặc giữ lớp cũ trong hàng đợi, hãy cộng cả những môn ngoài lịch này. TXT đăng ký vẫn dùng định dạng `DTU-REG/2`, trong đó `@n` là số chỗ.
+## Nạp danh sách và đăng ký
 
-## Quy trình xếp lịch
+- Đăng nhập `mydtu.duytan.edu.vn`, mở trang đăng ký môn học có danh sách lớp và nút Đăng ký. Bấm **Mở trang riêng** trong tiện ích (chỉ bật khi đang ở tab MyDTU đã đăng nhập) và giữ tab MyDTU gốc mở.
+- Từ kết quả ở **Tiện ích**, bấm **Nạp vào Đăng ký**. Nếu đã lưu ZIP/TXT đăng ký, giải nén và vào tab **Đăng ký** bấm **Nạp TXT** để chọn `dang_ky_dtu.txt`. Tệp này chứa mã lớp dài, khác tệp mã môn dùng để tìm lịch (tab Đăng ký không có ô nhập tay từng mã lớp).
+- Kiểm tra sinh viên (nhập **Mã SV** nếu tiện ích không tự đọc được), năm, kỳ và từng mã lớp. Bấm **Ít chỗ trước** để sắp xếp lại hàng đợi. Số sau `@` là số chỗ lúc tra cứu, có thể đã thay đổi.
+- Xem lớp dự phòng gợi ý cho lớp còn tối đa 5 chỗ. Khi lớp chính đầy, tiện ích có thể gửi lớp dự phòng đã chọn. Chọn **Không tự đổi lớp** nếu muốn tự quyết định.
+- Khi được phép đăng ký, bấm **Tải lại** để lấy ảnh, tự nhập Captcha, chọn số lần thử lại khi lỗi mạng (0–5, mặc định 1) và bấm **Đăng ký**. Theo dõi **Nhật ký đăng ký** và kiểm tra kết quả cuối trên MyDTU.
 
-Nhập TXT mã môn ở **Tiện ích**, chọn **Tìm & Xếp lịch** rồi tải **Excel + TXT (.zip)**. Đọc [cách nạp TXT ưu tiên ít chỗ](DANG_KY.md#từ-txt-mã-môn-tới-excel-và-txt-đăng-ký) để dùng lại kết quả tại tab Đăng ký.
+![Nạp dang_ky_dtu.txt vào tab Đăng ký](img/guide/08_import_reg_txt.png)
+![Hàng đợi lớp và Captcha trong tab Đăng ký](img/guide/09_register_queue_full.png)
 
-1. Tra cứu từng mã môn riêng, lấy các lớp từ trang chi tiết môn học.
-2. Gộp mã môn viết khác nhau như `DS371` và `DS 371`. Loại dòng lặp theo mã đăng ký và loại lớp để giữ đủ LEC/LAB dùng chung mã.
-3. Lọc chỗ được áp dụng mặc định: chỉ nhận lớp có số chỗ parse được và lớn hơn 0. Số âm, 0, hoặc không rõ sẽ bị loại vì không thể xác nhận lớp còn chỗ.
-4. Với môn chỉ có LEC (ví dụ POS 351), mỗi lớp LEC là một phương án thay thế. Chọn đúng một phương án cho môn.
-5. Với môn có cả LEC và LAB, ghép lớp theo mã nhánh cuối sau khi bỏ chữ số cuối: A+A1, BIS+BIS1. Mỗi cặp là một phương án; không chọn LEC/LAB riêng hoặc nhiều lớp cùng môn.
-6. Tính số môn tối đa có thể xếp trong hạn mức trước khi xét trùng giờ. Thử đạt số môn đó từ thứ 2 đến thứ 6, sau đó mở rộng đến thứ 7, cuối cùng đến Chủ nhật. Nếu vẫn thiếu, giữ lịch nhiều môn nhất tìm được trên cả tuần. Duyệt môn theo thứ tự nhập, ưu tiên ngày sớm rồi ca sớm. Mục tiêu là số môn, nên tổng tín chỉ có thể thấp hơn hạn mức.
-7. Nếu hai phương án có cùng toàn bộ giờ và tuần học, ưu tiên phương án còn nhiều chỗ hơn (lấy số nhỏ nhất của cặp LEC/LAB). Hai ca trùng giờ vẫn xếp được nếu khoảng tuần tách biệt, ví dụ `21--25` và `26--30`. Nếu thiếu hoặc không đọc được tuần, vẫn tính trùng giờ. Khi có xung đột, thử lớp kế tiếp để xếp được nhiều môn nhất.
-8. Chỉ so sánh lịch tuần chuẩn `T2`–`T7`/`CN`. Bỏ phần học bù theo ngày, tuần hủy và các ghi chú lịch học bù, bổ sung, dã ngoại. Một lịch chỉ có ngày học cụ thể mà không có lịch tuần không đủ dữ liệu để kiểm tra xung đột tuần.
-9. Kết quả và file xuất là **danh sách chính đã lọc**: mỗi môn chỉ còn lớp đã chọn; các lớp ứng viên khác không xuất hiện trong danh sách này. Với môn còn `<= 5` chỗ, hệ thống gợi ý thêm tối đa một lớp **backup** (ưu tiên cùng giờ học, nhiều chỗ hơn lớp chính và không trùng các môn khác).
+## Nếu gặp lỗi
 
-## Các điểm quan trọng khi sửa
-
-- Không thay `findValidSchedules` bằng việc chỉ chọn lớp đầu tiên hoặc chỉ trả một tổ hợp bất kỳ.
-- Không tạo tổ hợp chứa hai lớp khác nhau của cùng một môn, ngoại trừ đúng một cặp LEC+LAB đã ghép.
-- Không ghép chỉ dựa vào chữ cái đầu: các nhánh như `BIS` và `BIS1` cần được giữ nguyên tiền tố trước khi bỏ số cuối.
-- Khử hàng lặp theo `regCode` và `type` trước khi tạo lựa chọn để dữ liệu giảng viên không nhân đôi tổ hợp.
-- Khi bật lọc chỗ, giá trị `null` không được xem là còn chỗ.
-- Xung đột khoảng giờ dùng điều kiện nửa mở: `startA < endB && startB < endA`; hai ca nối tiếp đúng mốc không trùng.
-- Với môn còn tối đa 5 chỗ, xem lý do thiếu dự phòng ngay dưới mã lớp trong tab Tiện ích.
-
-## Các hàm chính
-
-- `fetchClassesForCourse` và `parseCredits`: đọc số tín chỉ trên trang chi tiết và tải các dòng lớp. Khi DTU đổi giao diện, kiểm tra `span.title` và ô `td` kế tiếp.
-- `creditLimit`, `isPhysicalEducation`, `creditSummary` trong [helper/courseSearch.js](helper/courseSearch.js) quản lý hạn mức, ngoại lệ và tổng hiển thị. `capacity` trong `findValidSchedules` bỏ qua nhánh không thể đạt mục tiêu. Chỉ sắp theo số tín chỉ để ước lượng, vẫn duyệt theo thứ tự người dùng nhập.
-- `uniqueClasses`: loại dòng trùng mã đăng ký.
-- `buildCourseOptions`: tạo các lựa chọn đơn hoặc cặp LEC/LAB.
-- `parseScheduleSessions`: parse giờ tuần và bỏ ghi chú lịch đặc biệt.
-- `findValidSchedules`: backtracking theo thứ tự môn, ưu tiên ngày/ca sớm và trả lịch chính cùng dữ liệu đã lọc.
-- `findBackupsForCombo`: tìm lớp dự phòng nhiều chỗ hơn cho các môn `<= 5` chỗ, ưu tiên lớp cùng giờ và không trùng lịch.
-- `buildTxtExport` / `buildExcelExport`: xuất lịch đã chọn dạng văn bản (kèm chú thích `# Backup:` nếu có) hoặc Excel có định dạng, cột tự căn độ rộng và lịch sắp theo thứ.
+- Không đọc được thông tin sinh viên hoặc học kỳ, hãy kiểm tra phiên đăng nhập, mở đúng trang có nút đăng ký và tải lại tab MyDTU.
+- Nếu mất kết nối hoặc thấy trạng thái cần đối chiếu, kiểm tra danh sách lớp đã đăng ký trên MyDTU trước khi thử lại. Xóa một dòng trong tiện ích không hủy lớp trên hệ thống trường.
+- Hàng đợi và nhật ký được lưu trong trình duyệt. Không chia sẻ tệp đăng ký, ảnh Captcha, mã sinh viên hoặc dữ liệu phiên đăng nhập khi báo lỗi.
 
 ## Kiểm thử và bảo trì
 
-Chạy `node --test test/credits.test.mjs` bằng Node.js 24 tại thư mục dự án. Bộ test dùng dữ liệu mô phỏng, không gửi yêu cầu đăng ký. Sau khi sửa giao diện, reload extension, tìm lại lịch và đối chiếu tổng tín chỉ trên tab Tiện ích với ghi chú Excel. Xem thêm [luồng xử lý](COMPARISON.md) và [bảng tra lỗi](DANG_KY.md#bảng-tra-lỗi).
+Dùng Node.js 24 tại thư mục dự án. Ba lệnh sau chạy cục bộ với dữ liệu mô phỏng, không gửi đăng ký.
 
-## Tham khảo quy trình DTU
+~~~sh
+node tests/review-scheduling.test.mjs
+node tests/exhaustive.mjs
+node tests/review-benchmark.mjs
+~~~
+
+Xem [luồng xử lý](SO_DO.md), [bảng tra lỗi](DANG_KY.md#bảng-tra-lỗi) và [đối chiếu các bản cũ](COMPARISON.md).
+
+## Tham khảo
+
 
 - [Courses.duytan.edu.vn](https://courses.duytan.edu.vn/)
 - [Sổ tay sinh viên DTU, mục đăng ký tín chỉ](https://med.duytan.edu.vn/media/63764/so-tay-sv-khoa-y.pdf#page=6): lập lịch dự kiến, lấy mã đăng ký lớp, kiểm tra trùng giờ/lịch và chỗ còn.

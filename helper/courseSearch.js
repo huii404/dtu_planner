@@ -1,15 +1,10 @@
 const COURSES_BASE = "https://courses.duytan.edu.vn/Modules/academicprogram";
 
-// [QUAN TRỌNG - CSP MV3] HTML từ courses.duytan.edu.vn thường chứa onchange="..." / <script>.
-// Nếu đưa thẳng vào DOMParser trong popup.html, trình duyệt sẽ báo lỗi vi phạm CSP 'script-src self'.
-// Đổi on*= thành data-on*= giúp vô hiệu hóa event inline nhưng vẫn giữ nguyên giá trị để trích xuất khi cần.
 function parseHtml(html) {
   // Neutralize inline scripts and on* event handlers before DOMParser runs inside the MV3 popup CSP.
   const sanitized = String(html || "")
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
-    .replace(/<[a-zA-Z][^>]*>/g, (tag) =>
-      tag.replace(/(\s)(on[a-z]+\s*=)/gi, "$1data-$2")
-    );
+    .replace(/<[a-zA-Z][^>]*>/g, (tag) => tag.replace(/(\s)(on[a-z]+\s*=)/gi, "$1data-$2"));
   return new DOMParser().parseFromString(sanitized, "text/html");
 }
 
@@ -17,23 +12,21 @@ function cleanText(str) {
   return (str || "").replace(/\s+/g, " ").trim();
 }
 
-function cleanCellLines(cell) {
-  if (!cell) return "";
+function extractCellLines(cell) {
+  if (!cell) return [];
   const clone = cell.cloneNode(true);
   for (const br of clone.querySelectorAll("br")) br.replaceWith("\n");
   for (const block of clone.querySelectorAll("p, div, li")) {
     block.prepend("\n");
     block.append("\n");
   }
-  const parts = (clone.textContent || "")
-    .split(/\n+/)
-    .map(cleanText)
-    .filter(Boolean);
-  return [...new Set(parts)].join(" / ");
+  return (clone.textContent || "").split(/\n+/).map(cleanText).filter(Boolean);
 }
 
 function normalizeCourseCode(value) {
-  return cleanText(value).toUpperCase().replace(/[‐‑‒–—]/g, "-");
+  return cleanText(value)
+    .toUpperCase()
+    .replace(/[‐‑‒–—]/g, "-");
 }
 
 export function subjectKey(value) {
@@ -63,10 +56,7 @@ export function splitCourseCode(raw) {
   };
 }
 
-// Match a requested code to result links by both code and, when present, title.
-// Search pages may return several hits (for example 434, 4341, or unrelated titles).
-// [LƯU Ý] Trang tìm kiếm trả về cả mã gần đúng (VD tìm "434" có thể ra "4341").
-// Phải chuẩn hóa bỏ dấu '-' và ký tự đặc biệt rồi so khớp chính xác hoàn toàn.
+// Khớp toàn bộ mã để không lấy CS 4341 khi tìm CS 434.
 function findCourseInfo(searchDoc, discipline, keyword) {
   const candidates = Array.from(searchDoc.querySelectorAll("a[href*='courseid=']"));
   const normalizedKeyword = normalizeCourseCode(keyword).replace(/\s+/g, "");
@@ -92,7 +82,9 @@ function findCourseInfo(searchDoc, discipline, keyword) {
 
 function parseSlotCount(value) {
   // Accept values such as "12", "12 chỗ", and "1.234" while rejecting unknown text.
-  const match = cleanText(value).replace(/\.(?=\d{3}(?:\D|$))/g, "").match(/-?\d+/);
+  const match = cleanText(value)
+    .replace(/\.(?=\d{3}(?:\D|$))/g, "")
+    .match(/-?\d+/);
   return match ? Number.parseInt(match[0], 10) : null;
 }
 
@@ -101,8 +93,6 @@ function findClassRows(doc) {
   return Array.from(doc.querySelectorAll("table.tb-calendar tbody tr.lop, tr.lop"));
 }
 
-// [DỄ SAI] KHÔNG được lấy `classid=` trên href làm mã đăng ký (đó chỉ là ID trang chi tiết).
-// Mã đăng ký thật nằm ở text cột 2 (VD: DS371202602003). Lớp LEC của môn có LAB thường để trống ô này.
 function extractRegistrationCode(row, cells, courseCode) {
   // DTU renders the registration code as link text in some rows; a link's classid
   // is only an internal detail-page ID and must never be used as the registration code.
@@ -126,63 +116,229 @@ function extractRegistrationCode(row, cells, courseCode) {
 }
 
 /**
- * Parses schedule text such as "T2: 07:00 - 09:00\nT6: 09:00 - 11:00"
- * into [{ day, startMin, endMin, raw }].
- * Note: 07:00-09:00 and 09:00-11:00 do NOT overlap (strict < comparison).
+ * Parses week strings such as "21--30", "21--25, 27--30", or "25"
+ * into sorted inclusive ranges [[start, end], ...].
  */
-// [DỄ SAI] Chỉ lấy phần lịch tuần định kỳ (cắt trước "Xem Lịch Học Bổ Sung" / "Tuần hủy")
-// để tránh nhận nhầm ngày học bù/tuần nghỉ làm trùng lịch cố định.
-export function parseScheduleSessions(scheduleText, weeks = "") {
-  // DTU displays inclusive ranges such as 21--30. Unknown weeks still block overlapping hours.
-  const range = weeks.trim().match(/^(\d{1,2})(?:\s*[-–—]{1,2}\s*(\d{1,2}))?$/);
-  const first = Number(range?.[1]), last = Number(range?.[2] ?? first);
-  // Only the recurring weekly schedule belongs in a conflict check.
-  // Extra-class dates and cancelled weeks are annotations, not weekly meetings.
-  const normalized = (scheduleText || "")
-    .split(/Xem\s+Lịch\s+Học\s+Bổ\s+Sung|Lịch\s+(?:học\s+bù|bổ\s+sung|dã\s+ngoại)|Tuần\s+hủy/i)[0]
-    .replace(/\s+/g, " ")
-    .trim();
+export function parseWeekRanges(weeks = "") {
+  const text = cleanText(weeks);
+  if (!text) return [];
+  const ranges = [];
+  const re = /(\d{1,2})(?:\s*[-–—]{1,2}\s*(\d{1,2}))?/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const start = Number(m[1]);
+    const end = Number(m[2] ?? m[1]);
+    if (start > 0 && end >= start && end <= 60) {
+      ranges.push([start, end]);
+    }
+  }
+  return ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+}
+
+function sessionWeekRanges(session) {
+  if (session?.weekRanges?.length) return session.weekRanges;
+  if (session?.first > 0 && session?.last >= session.first) {
+    return [[session.first, session.last]];
+  }
+  return [];
+}
+
+function weeksOverlap(rangesA, rangesB) {
+  if (!rangesA?.length || !rangesB?.length) return true;
+  for (const [a1, a2] of rangesA) {
+    for (const [b1, b2] of rangesB) {
+      if (a1 <= b2 && b1 <= a2) return true;
+    }
+  }
+  return false;
+}
+
+function normalizeVietnamese(str) {
+  return cleanText(str)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase();
+}
+
+const FIELD_TRIP_RE = /dã\s*ngoại|da\s*ngoai/i;
+
+/**
+ * Classifies a DTU campus string into { id, cluster } for proximity scoring.
+ * Central Da Nang campuses (Quang Trung, Nguyen Van Linh, Phan Thanh) share the "center" cluster;
+ * Hoa Khanh Nam is in "lien_chieu"; Online/unknown incurs 0 travel penalty.
+ */
+export function classifyCampus(campusText = "") {
+  const norm = normalizeVietnamese(campusText);
+  if (!norm) return null;
+  if (/online|truc\s*tuyen|e-?learning/.test(norm)) {
+    return { id: "online", cluster: "online" };
+  }
+  if (/hoa\s*khanh\s*nam|lien\s*chieu/.test(norm)) {
+    return { id: "hkn", cluster: "lien_chieu" };
+  }
+  if (/quang\s*trung/.test(norm)) {
+    return { id: "quang_trung", cluster: "center" };
+  }
+  if (/nguyen\s*van\s*linh/.test(norm)) {
+    return { id: "nguyen_van_linh", cluster: "center" };
+  }
+  if (/phan\s*thanh/.test(norm)) {
+    return { id: "phan_thanh", cluster: "center" };
+  }
+  if (/phan\s*van\s*tri/.test(norm)) {
+    return { id: "phan_van_tri", cluster: "center" };
+  }
+  if (/hai\s*chau|thanh\s*khe/.test(norm)) {
+    return { id: "center_other", cluster: "center" };
+  }
+  return { id: norm, cluster: norm };
+}
+
+/**
+ * Returns relative campus distance:
+ * 0 = same campus or online/unknown, 1 = nearby (same Da Nang central cluster), 2 = far.
+ */
+export function campusDistance(campusA = "", campusB = "") {
+  const a = classifyCampus(campusA);
+  const b = classifyCampus(campusB);
+  if (!a || !b || a.cluster === "online" || b.cluster === "online") return 0;
+  if (a.id === b.id) return 0;
+  if (a.cluster === b.cluster) return 1;
+  return 2;
+}
+
+const NEARBY_GAP_MIN = 90;
+
+/**
+ * Computes total campus-switching penalty for same-day sessions separated by <= 90 minutes.
+ * Never blocks a schedule; used purely to prefer nearby campuses when alternatives exist.
+ */
+export function campusProximityPenalty(combo = []) {
+  const byDay = new Map();
+  for (const cls of combo) {
+    for (const s of cls.sessions || []) {
+      const list = byDay.get(s.day) || [];
+      list.push({
+        startMin: s.startMin,
+        endMin: s.endMin,
+        weekRanges: sessionWeekRanges(s),
+        campus: s.campus || cls.campus || "",
+      });
+      byDay.set(s.day, list);
+    }
+  }
+  let penalty = 0;
+  for (const list of byDay.values()) {
+    list.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+    for (let i = 1; i < list.length; i++) {
+      const prev = list[i - 1];
+      const curr = list[i];
+      const gap = curr.startMin - prev.endMin;
+      if (gap >= 0 && gap <= NEARBY_GAP_MIN && weeksOverlap(prev.weekRanges, curr.weekRanges)) {
+        penalty += campusDistance(prev.campus, curr.campus);
+      }
+    }
+  }
+  return penalty;
+}
+
+// Ghép phòng và cơ sở theo vị trí trước khi bỏ dòng dã ngoại. Tuần hủy chỉ áp dụng cho thứ tương ứng.
+export function parseScheduleSessions(scheduleText, weeks = "", meta = {}) {
+  const weekRanges = parseWeekRanges(weeks);
+  const cancelled = new Map();
+  const notes =
+    scheduleText
+      ?.split(/Tuần\s+hủy\s*:/iu)
+      .slice(1)
+      .join(" ") || "";
+  for (const m of notes.matchAll(/(T[2-7]|CN)\s*:\s*Hủy\s*([\d,\s–—-]+)/giu)) {
+    const day = m[1].toUpperCase();
+    cancelled.set(day, (cancelled.get(day) || []).concat(parseWeekRanges(m[2])));
+  }
+
+  const campusLines = Array.isArray(meta.campusLines) ? meta.campusLines : [];
+  const roomLines = Array.isArray(meta.roomLines) ? meta.roomLines : [];
+  const defaultCampus = meta.defaultCampus || "";
+
+  const rawRecurring = (scheduleText || "").split(
+    /Xem\s+Lịch\s+Học\s+Bổ\s+Sung|Lịch\s+(?:học\s+bù|bổ\s+sung|dã\s+ngoại)|Tuần\s+hủy/i
+  )[0];
+  const normalized = rawRecurring.replace(/\s+/g, " ").trim();
   const sessions = [];
   // Matches either a day marker (T2:, CN:) or a time range (17:45 -21:00)
   const tokenRegex = /(T[2-7]|CN)\s*:|(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/gi;
 
   let currentDayStr = "";
   let currentDay = 0;
+  let slotIdx = 0;
   let m;
   while ((m = tokenRegex.exec(normalized)) !== null) {
     if (m[1]) {
       currentDayStr = m[1].toUpperCase();
       currentDay = currentDayStr === "CN" ? 8 : Number(currentDayStr.slice(1));
     } else if (currentDay > 0) {
+      const idx = slotIdx++;
+      const lineCampus = campusLines[idx] ?? "";
+      const lineRoom = roomLines[idx] ?? "";
+      if (FIELD_TRIP_RE.test(lineCampus) || FIELD_TRIP_RE.test(lineRoom)) {
+        continue;
+      }
       const startMin = Number(m[2]) * 60 + Number(m[3]);
       const endMin = Number(m[4]) * 60 + Number(m[5]);
       if (endMin > startMin) {
+        const campus = lineCampus || (campusLines.length <= 1 ? defaultCampus : "");
+        // Subtract only cancellations for this weekday, preserving all remaining intervals.
+        const ranges = (cancelled.get(currentDayStr) || []).reduce(
+          (active, [lo, hi]) =>
+            active.flatMap(([a, b]) =>
+              [
+                [a, Math.min(b, lo - 1)],
+                [Math.max(a, hi + 1), b],
+              ].filter(([start, end]) => start <= end)
+            ),
+          weekRanges
+        );
+        if (weekRanges.length && !ranges.length) continue;
         sessions.push({
+          room: lineRoom || (roomLines.length === 1 ? roomLines[0] : ""),
           day: currentDay,
-          ...(first > 0 && first <= last ? { first, last } : {}),
+          ...(ranges.length ? { weekRanges: ranges } : {}),
           startMin,
           endMin,
-          raw: `${currentDayStr}: ${m[2].padStart(2, "0")}:${m[3]}-${m[4].padStart(2, "0")}:${m[5]}`,
+          ...(campus ? { campus } : {}),
         });
       }
     }
   }
   // Some DTU rows repeat the same weekly slot; de-duplicate it before conflict checks.
-  return sessions.filter((session, index, all) =>
-    all.findIndex((item) =>
-      item.day === session.day &&
-      item.startMin === session.startMin &&
-      item.endMin === session.endMin
-    ) === index
+  return sessions.filter(
+    (session, index, all) =>
+      all.findIndex(
+        (item) =>
+          item.day === session.day && item.startMin === session.startMin && item.endMin === session.endMin
+      ) === index
   );
 }
 
-// [LƯU Ý] Dùng so sánh `<` nghiêm ngặt: ca 07:00-09:00 và 09:00-11:00 chạm mốc 09:00 KHÔNG bị tính trùng.
+export function classAtSession(cls, session) {
+  const single = (value) => (value?.includes(" / ") ? "" : value);
+  return {
+    ...cls,
+    room: session.room || single(cls.room),
+    campus: session.campus || single(cls.campus),
+    weeks: session.weekRanges?.map(([a, b]) => (a === b ? String(a) : a + "--" + b)).join(", ") || cls.weeks,
+  };
+}
+
 export function hasScheduleConflict(sessionsA, sessionsB) {
   for (const a of sessionsA) {
+    const rangesA = sessionWeekRanges(a);
     for (const b of sessionsB) {
       if (a.day === b.day && a.startMin < b.endMin && b.startMin < a.endMin) {
-        if (a.last < b.first || b.last < a.first) continue;
+        const rangesB = sessionWeekRanges(b);
+        if (!weeksOverlap(rangesA, rangesB)) continue;
         return true;
       }
     }
@@ -196,6 +352,9 @@ function isOpenClass(cls) {
   if (cls.regStatus && /(?:đã\s*hủy|ngưng|hết\s*hạn|đóng|khóa)/iu.test(cls.regStatus)) {
     return false;
   }
+  if (cls.deployStatus && /(?:đã\s*hủy|ngưng|kết\s*thúc|đóng|khóa)/iu.test(cls.deployStatus)) {
+    return false;
+  }
   return true;
 }
 
@@ -206,51 +365,95 @@ function sectionKey(className) {
 function uniqueClasses(classes) {
   const seen = new Set();
   return classes.filter((cls) => {
-    const key = cls.regCode ? `${cls.regCode}|${cls.type}` : `${cls.className}|${cls.type}|${cls.scheduleText}`;
+    const key = cls.regCode
+      ? `${cls.regCode}|${cls.type}`
+      : `${cls.className}|${cls.type}|${cls.scheduleText}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
 }
 
-// [QUAN TRỌNG - LOGIC DTU] Môn chỉ có LEC thì tự có regCode.
-// Môn có cả LEC + LAB thì chỉ LAB mới có regCode -> ghép cặp theo sectionKey (VD: B với B1)
-// rồi gán luôn regCode của LAB cho LEC để hiển thị và xuất Excel đồng bộ.
-function buildCourseOptions(courseResult) {
+// LEC có thể để trống mã đăng ký. Ghép đúng nhánh (AB + AB1) trước khi dùng mã lớp đi kèm.
+function buildCourseOptions(courseResult, diagnostics) {
   const classes = courseResult.classes;
   const lectures = classes.filter((cls) => /^LEC$/i.test(cls.type));
-  const labs = classes.filter((cls) => /^(LAB|PRACTICE|THỰC HÀNH)$/i.test(cls.type));
-  if (lectures.length && labs.length) {
-    const openLabs = uniqueClasses(labs.filter(isOpenClass));
-    return uniqueClasses(lectures.filter(isOpenClass)).flatMap((lecture) =>
-      openLabs.filter((lab) =>
-        sectionKey(lab.className) === sectionKey(lecture.className) &&
-        !hasScheduleConflict(lecture.sessions || [], lab.sessions || []))
-        .map((lab) => [
-          { ...lecture, regCode: lecture.regCode || lab.regCode },
-          lab,
-        ])
+  const companions = classes.filter((cls) =>
+    /^(LAB|PRACTICE|PRAC|THỰC HÀNH|TH|SEM|DEM|DIS|CLC|EXP|STU|TUT|REC)$/i.test(cls.type)
+  );
+  if (lectures.length && companions.length) {
+    const openCompanions = uniqueClasses(companions.filter(isOpenClass));
+    const openLectures = uniqueClasses(lectures.filter(isOpenClass));
+    const pairs = openLectures.flatMap((lecture) =>
+      openCompanions
+        .filter(
+          (comp) =>
+            sectionKey(comp.className) === sectionKey(lecture.className) &&
+            !hasScheduleConflict(lecture.sessions || [], comp.sessions || [])
+        )
+        .map((comp) => [{ ...lecture, regCode: lecture.regCode || comp.regCode }, comp])
     );
+    if (!pairs.length && diagnostics) {
+      if (!openLectures.length) diagnostics.reason = "không có LEC còn mở và còn chỗ";
+      else if (!openCompanions.length) diagnostics.reason = "không có lớp đi kèm còn mở và còn chỗ";
+      else {
+        const lecture = openLectures.find((l) =>
+          openCompanions.some((c) => sectionKey(l.className) === sectionKey(c.className))
+        );
+        const companion =
+          lecture && openCompanions.find((c) => sectionKey(lecture.className) === sectionKey(c.className));
+        diagnostics.reason = lecture
+          ? "các cặp cùng nhóm trùng giờ, ví dụ " + lecture.className + " và " + companion.className
+          : "không có lớp đi kèm cùng nhóm với LEC còn chỗ";
+      }
+    }
+    return pairs;
   }
   return uniqueClasses(classes.filter(isOpenClass)).map((cls) => [cls]);
 }
 
 // A backup must represent one complete registration, including its paired lecture.
 export function registrationChoices(result) {
-  return buildCourseOptions(result).flatMap(option => {
+  return buildCourseOptions(result).flatMap((option) => {
     const code = option[0].regCode;
-    if (!code || option.some(cls => cls.regCode !== code)) return [];
-    return [{
-      code, subject: result.courseCode,
-      label: option.map(cls => cls.className).join(" + "),
-      slots: Math.min(...option.map(cls => cls.slotsLeft)),
-      sessions: option.every(cls => cls.sessions?.length) ? option.flatMap(cls => cls.sessions) : [],
-    }];
+    if (!code || option.some((cls) => cls.regCode !== code)) return [];
+    return [
+      {
+        code,
+        subject: result.courseCode,
+        label: option.map((cls) => cls.className).join(" + "),
+        slots: Math.min(...option.map((cls) => cls.slotsLeft)),
+        sessions: option.every((cls) => cls.sessions?.length) ? option.flatMap((cls) => cls.sessions) : [],
+      },
+    ];
   });
 }
 
 function scheduleKey(sessions) {
-  return sessions.map(s => `${s.day}:${s.startMin}-${s.endMin}@${s.first ?? ""}-${s.last ?? ""}`).sort().join("|");
+  return sessions
+    .map((s) => {
+      const ranges = sessionWeekRanges(s);
+      const weekPart = ranges.length ? ranges.map(([a, b]) => `${a}-${b}`).join(",") : "";
+      return `${s.day}:${s.startMin}-${s.endMin}@${weekPart}`;
+    })
+    .sort()
+    .join("|");
+}
+
+function optionCampusKey(option) {
+  return option
+    .flatMap((cls) =>
+      cls.sessions.map(
+        (s) => scheduleKey([s]) + ":" + (classifyCampus(s.campus || cls.campus || "")?.id || "")
+      )
+    )
+    .sort()
+    .join("|");
+}
+
+function isRegistrableOption(option) {
+  const code = option[0]?.regCode;
+  return !!code && option.every((c) => c.regCode === code);
 }
 
 export function sameSchedule(a, b) {
@@ -261,10 +464,17 @@ export function allowedBackup(item, choice, queue) {
   if (!choice || choice.code === item.code) return false;
   if (choice.sameTime) {
     const subjectOk = (!item.subject && !choice.subject) || sameSubject(choice.subject, item.subject);
-    return subjectOk && !!item.fromTxt && queue.every(other => other === item || (
-      other.code !== choice.code && !sameSubject(other.subject, choice.subject) &&
-      (other.fromTxt || !!other.sessions?.length)
-    ));
+    return (
+      subjectOk &&
+      !!item.fromTxt &&
+      queue.every(
+        (other) =>
+          other === item ||
+          (other.code !== choice.code &&
+            !sameSubject(other.subject, choice.subject) &&
+            (other.fromTxt || !!other.sessions?.length))
+      )
+    );
   }
   return !backupBlockReason(item, choice, queue);
 }
@@ -282,25 +492,47 @@ function backupBlockReason(item, choice, queue) {
   return "";
 }
 
-// Equivalent options occupy the same time. Keep the best complete registration for search only.
+// Equivalent options occupy the same time. Keep the best complete registration for search,
+// while preserving same-time alternatives at different campuses for nearby-campus optimization.
 function scheduleOptions(course) {
-  const best = new Map();
-  for (const option of buildCourseOptions(course)) {
-    const code = option[0].regCode;
-    const complete = code && option.every(c => c.regCode === code && c.sessions?.length);
-    const key = complete ? scheduleKey(option.flatMap(c => c.sessions)) : option;
-    const slots = Math.min(...option.map(c => c.slotsLeft));
-    if (!best.has(key) || slots > best.get(key).slots) best.set(key, { option, slots });
+  const rawOptions = buildCourseOptions(course);
+  const filtered = rawOptions.filter((o) => isRegistrableOption(o) && o.every((c) => c.sessions?.length));
+  const byTimeCampus = new Map();
+  for (const option of filtered) {
+    const key = scheduleKey(option.flatMap((c) => c.sessions)) + "#" + optionCampusKey(option);
+    const slots = Math.min(...option.map((c) => c.slotsLeft));
+    if (!byTimeCampus.has(key) || slots > byTimeCampus.get(key).slots) {
+      byTimeCampus.set(key, { option, slots });
+    }
   }
-  return [...best.values()].map(entry => entry.option).sort(compareOptions);
+  const allByCampus = [...byTimeCampus.values()].map((entry) => entry.option);
+
+  // Deduplicate by time for fast backtracking search, keeping the highest-slot representative.
+  const bestByTime = new Map();
+  for (const option of allByCampus) {
+    const key = scheduleKey(option.flatMap((c) => c.sessions));
+    const slots = Math.min(...option.map((c) => c.slotsLeft));
+    if (!bestByTime.has(key) || slots > bestByTime.get(key).slots) {
+      bestByTime.set(key, { option, slots });
+    }
+  }
+  return {
+    searchOptions: [...bestByTime.values()].map((entry) => entry.option).sort(compareOptions),
+    allOptions: allByCampus.sort(compareOptions),
+  };
 }
 
 function compareOptions(a, b) {
-  const earliest = (option) => option.flatMap((cls) => cls.sessions || []).reduce(
-    (best, s) => s.day < best[0] || (s.day === best[0] && s.startMin < best[1]) ? [s.day, s.startMin] : best,
-    [8, 24 * 60]
-  );
-  const ra = earliest(a), rb = earliest(b);
+  const earliest = (option) =>
+    option
+      .flatMap((cls) => cls.sessions || [])
+      .reduce(
+        (best, s) =>
+          s.day < best[0] || (s.day === best[0] && s.startMin < best[1]) ? [s.day, s.startMin] : best,
+        [8, 24 * 60]
+      );
+  const ra = earliest(a),
+    rb = earliest(b);
   return ra[0] - rb[0] || ra[1] - rb[1];
 }
 
@@ -309,9 +541,7 @@ function fetchCatalog(url) {
 }
 
 export async function fetchCourseYears() {
-  const res = await fetchCatalog(
-    `${COURSES_BASE}/ajax/LoadNamHoc.aspx?namhocname=cboNamHoc1`
-  );
+  const res = await fetchCatalog(`${COURSES_BASE}/ajax/LoadNamHoc.aspx?namhocname=cboNamHoc1`);
   if (!res.ok) throw new Error(`Không tải được danh sách năm học (HTTP ${res.status})`);
   const doc = parseHtml(await res.text());
   return Array.from(doc.querySelectorAll("select option"))
@@ -320,9 +550,7 @@ export async function fetchCourseYears() {
 }
 
 export async function fetchCourseSemesters(yearId) {
-  const res = await fetchCatalog(
-    `${COURSES_BASE}/ajax/LoadHocKy.aspx?namhoc=${encodeURIComponent(yearId)}`
-  );
+  const res = await fetchCatalog(`${COURSES_BASE}/ajax/LoadHocKy.aspx?namhoc=${encodeURIComponent(yearId)}`);
   if (!res.ok) throw new Error(`Không tải được danh sách học kỳ (HTTP ${res.status})`);
   const doc = parseHtml(await res.text());
   return Array.from(doc.querySelectorAll("select option"))
@@ -331,8 +559,8 @@ export async function fetchCourseSemesters(yearId) {
 }
 
 export function parseCredits(value) {
-  // CS 464: "3 (2 LEC + 1 LAB)" — the leading number is already the course total.
-  const match = cleanText(value).match(/^(\d+(?:[.,]\d+)?)\s*(?:\(.*\))?$/);
+  // CS 464: "3 (2 LEC + 1 LAB)", "3 tín chỉ", "3 ĐVHT" — the leading number is already the course total.
+  const match = cleanText(value).match(/^(\d+(?:[.,]\d+)?)(?:\s*\([^)]*\))?(?:\s*(?:tín\s*chỉ|tc|đvht))?$/iu);
   return match ? Number(match[1].replace(",", ".")) : null;
 }
 
@@ -344,9 +572,7 @@ export async function fetchClassesForCourse(rawCourseCode, semesterId) {
 
   const searchUrl = `${COURSES_BASE}/CourseResultSearch.aspx?discipline=${encodeURIComponent(
     discipline
-  )}&keyword1=${encodeURIComponent(keyword1)}&hocky=${encodeURIComponent(
-    semesterId
-  )}&t=${Date.now()}`;
+  )}&keyword1=${encodeURIComponent(keyword1)}&hocky=${encodeURIComponent(semesterId)}&t=${Date.now()}`;
 
   const searchRes = await fetchCatalog(searchUrl);
   if (!searchRes.ok) {
@@ -367,7 +593,9 @@ export async function fetchClassesForCourse(rawCourseCode, semesterId) {
   }
 
   const classDoc = parseHtml(await classRes.text());
-  const label = [...classDoc.querySelectorAll("span.title")].find(el => /Số\s+ĐVHT\s*:/iu.test(el.textContent));
+  const label = [...classDoc.querySelectorAll("span.title")].find((el) =>
+    /Số\s+ĐVHT\s*:/iu.test(el.textContent)
+  );
   const credits = parseCredits(label?.closest("td")?.nextElementSibling?.textContent);
   const rows = findClassRows(classDoc);
 
@@ -378,18 +606,19 @@ export async function fetchClassesForCourse(rawCourseCode, semesterId) {
     if (cells.length < 7) continue;
 
     const className = cleanText(cells[0].textContent);
-    // Read the registration code from visible/link text, not from classid in its URL.
     const regCode = extractRegistrationCode(row, cells, display);
     const type = cleanText(cells[2].textContent);
     const slotsRaw = cleanText(cells[3].textContent);
     const slotsLeft = parseSlotCount(slotsRaw);
-    const regDeadline = cleanText(cells[4].textContent);
-    const weeks = cleanText(cells[5].textContent);
-    const scheduleText = cleanText(cells[6].textContent);
-    const room = cleanCellLines(cells[7]);
-    const campus = cleanCellLines(cells[8]);
+    const weeks = extractCellLines(cells[5]).join(", ");
+    const scheduleText = extractCellLines(cells[6]).join(" ");
+    const roomLines = extractCellLines(cells[7]);
+    const campusLines = extractCellLines(cells[8]);
+    const room = [...new Set(roomLines)].join(" / ");
+    const campus = [...new Set(campusLines)].join(" / ");
     const lecturer = cleanText(cells[9]?.textContent);
     const regStatus = cleanText(cells[10]?.textContent);
+    const deployStatus = cleanText(cells[11]?.textContent);
 
     classes.push({
       courseCode: display,
@@ -399,42 +628,146 @@ export async function fetchClassesForCourse(rawCourseCode, semesterId) {
       type,
       // null means the site returned an unrecognized value; do not misreport it as full.
       slotsLeft,
-      regDeadline,
       weeks,
       scheduleText,
-      sessions: parseScheduleSessions(scheduleText, weeks),
+      sessions: parseScheduleSessions(scheduleText, weeks, {
+        campusLines,
+        roomLines,
+        defaultCampus: campusLines.find((c) => !FIELD_TRIP_RE.test(c)) || campus,
+      }),
       room,
       campus,
       lecturer,
       regStatus,
+      deployStatus,
     });
   }
 
   return { courseCode: display, credits, classes };
 }
 
-const creditLimit = hasPE => hasPE ? 20 : 19;
+const SUMMER_CREDIT_LIMIT = 11;
+
+export function isSummerSemester(semesterLabel = "") {
+  return /\b(?:he|summer)\b/i.test(normalizeVietnamese(semesterLabel));
+}
+
+const creditLimit = (hasPE, isSummer = false) => (isSummer ? SUMMER_CREDIT_LIMIT : hasPE ? 20 : 19);
 
 function isPhysicalEducation(course) {
   const code = subjectKey(course.courseCode);
   return course.credits === 1 && /^ES\d+$/.test(code) && code !== "ES100";
 }
 
-export function creditSummary(courses) {
-  const unique = [...new Map(courses.map(c => [subjectKey(c.courseCode), c])).values()];
+export function creditSummary(courses, { isSummer = false } = {}) {
+  const unique = [...new Map(courses.map((c) => [subjectKey(c.courseCode), c])).values()];
   const peCount = unique.filter(isPhysicalEducation).length;
   return {
     total: unique.reduce((sum, c) => sum + c.credits, 0),
     peCount,
-    limit: creditLimit(peCount === 1),
+    limit: creditLimit(peCount === 1, isSummer),
   };
 }
 
-function canAddCourse(pool, total, hasPE) {
-  return !(hasPE && pool.pe) && total + pool.credits <= creditLimit(hasPE || pool.pe);
+function canAddCourse(pool, total, hasPE, isSummer = false) {
+  return !(hasPE && pool.pe) && total + pool.credits <= creditLimit(hasPE || pool.pe, isSummer);
 }
 
-export function findValidSchedules(courseResults) {
+function optimizeCampusProximity(best, pools) {
+  if (!best.length) return best;
+  const poolByKey = new Map(pools.map((p) => [subjectKey(p.courseCode) || p.courseCode, p]));
+  // Group chosen classes by subject so paired LEC+LAB stay together during swaps.
+  const selected = [];
+  const indexByKey = new Map();
+  for (const cls of best) {
+    const key = subjectKey(cls.courseCode) || cls.courseCode;
+    if (!indexByKey.has(key)) {
+      indexByKey.set(key, selected.length);
+      selected.push({ key, classes: [] });
+    }
+    selected[indexByKey.get(key)].classes.push(cls);
+  }
+
+  const flatten = () => selected.flatMap((entry) => entry.classes);
+  let currentPenalty = campusProximityPenalty(flatten());
+  if (currentPenalty === 0) return best;
+
+  const optionMinSlots = (classes) => Math.min(...classes.map((c) => c.slotsLeft ?? 0));
+
+  for (let pass = 0; pass < 3; pass++) {
+    let improved = false;
+    for (let idx = 0; idx < selected.length; idx++) {
+      const entry = selected[idx];
+      const pool = poolByKey.get(entry.key);
+      if (!pool || pool.allOptions.length <= 1) continue;
+
+      const currentSessions = entry.classes.flatMap((c) => c.sessions || []);
+
+      let bestChoice = null;
+      let bestPenalty = currentPenalty;
+      let bestSlots = optionMinSlots(entry.classes);
+
+      for (const candidate of pool.allOptions) {
+        // Identical weekdays, hours and weeks preserve all existing conflict checks.
+        if (!sameSchedule(currentSessions, candidate.sessions)) continue;
+
+        const saved = entry.classes;
+        entry.classes = candidate.classes;
+        const penalty = campusProximityPenalty(flatten());
+        entry.classes = saved;
+
+        const candSlots = optionMinSlots(candidate.classes);
+        const strictlyCloser = penalty < bestPenalty;
+        if (strictlyCloser || (penalty === bestPenalty && bestChoice && candSlots > bestSlots)) {
+          bestChoice = candidate.classes;
+          bestPenalty = penalty;
+          bestSlots = candSlots;
+        }
+      }
+
+      if (bestChoice && bestPenalty < currentPenalty) {
+        entry.classes = bestChoice;
+        currentPenalty = bestPenalty;
+        improved = true;
+        if (currentPenalty === 0) return flatten();
+      }
+    }
+    if (!improved) break;
+  }
+  return flatten();
+}
+
+function maxReachableCredits(pools, isSummer) {
+  const regSize = creditLimit(false, isSummer);
+  const peSize = creditLimit(true, isSummer);
+  const canReg = new Uint8Array(regSize + 1);
+  const canPE = new Uint8Array(peSize + 1);
+  canReg[0] = 1;
+
+  for (const pool of pools) {
+    if (!pool.options.length) continue;
+    const step = pool.credits;
+    if (pool.pe) {
+      for (let c = peSize; c >= step; c--) {
+        if (c - step <= regSize && canReg[c - step]) canPE[c] = 1;
+      }
+    } else {
+      for (let c = peSize; c >= step; c--) {
+        if (canPE[c - step]) canPE[c] = 1;
+      }
+      for (let c = regSize; c >= step; c--) {
+        if (canReg[c - step]) canReg[c] = 1;
+      }
+    }
+  }
+
+  for (let c = peSize; c >= 0; c--) {
+    if (canPE[c] || (c <= regSize && canReg[c])) return c;
+  }
+  return 0;
+}
+
+export function findValidSchedules(courseResults, { isSummer = false } = {}) {
   const bySubject = new Map();
   for (const course of courseResults) {
     const key = subjectKey(course.courseCode) || course.courseCode;
@@ -443,82 +776,149 @@ export function findValidSchedules(courseResults) {
     else bySubject.set(key, { ...course, classes: [...course.classes] });
   }
   courseResults = [...bySubject.values()];
-  const pools = courseResults.map((course, index) => ({
-    index,
-    courseCode: course.courseCode,
-    credits: course.credits,
-    pe: isPhysicalEducation(course),
-    options: (Number.isFinite(course.credits) && course.credits >= 0 ? scheduleOptions(course) : []).map(classes => {
-      const sessions = classes.flatMap(cls => cls.sessions || []);
-      return { classes: classes.map(cls => ({ ...cls, credits: course.credits })),
-        sessions, last: Math.max(0, ...sessions.map(s => s.day)) };
-    }),
-  }));
+  const wrapOption = (course) => (classes) => {
+    const sessions = classes.flatMap((cls) => cls.sessions || []);
+    return {
+      classes: classes.map((cls) => ({ ...cls, credits: course.credits })),
+      sessions,
+      last: Math.max(0, ...sessions.map((s) => s.day)),
+    };
+  };
+  const pools = courseResults.map((course, index) => {
+    const validCredits = Number.isInteger(course.credits) && course.credits >= 1 && course.credits <= 4;
+    const { searchOptions, allOptions } = validCredits
+      ? scheduleOptions(course)
+      : { searchOptions: [], allOptions: [] };
+    const wrap = wrapOption(course);
+    return {
+      index,
+      courseCode: course.courseCode,
+      credits: course.credits,
+      pe: isPhysicalEducation(course),
+      options: searchOptions.map(wrap),
+      allOptions: allOptions.map(wrap),
+    };
+  });
   let best = [];
-  let bestCourseCount = 0;
 
-  const chosen = [];
-  const occupied = [];
-  // Cheapest remaining subjects give an upper bound even before checking times.
-  const available = pools.filter(p => p.options.length).sort((a, b) => a.credits - b.credits || b.pe - a.pe);
-  function capacity(i, total, hasPE, lastDay) {
-    let count = 0;
-    for (const pool of available) {
-      if (pool.index < i || !pool.options.some(o => o.last <= lastDay)) continue;
-      if (!canAddCourse(pool, total, hasPE)) continue;
-      hasPE ||= pool.pe;
-      total += pool.credits;
-      count++;
-    }
-    return count;
+  let bestCredits = 0,
+    nodes = 0,
+    truncated = false;
+  const selected = [];
+  const target = maxReachableCredits(pools, isSummer);
+  function stop() {
+    if (++nodes > 60000) truncated = true;
+    return truncated;
   }
-  const target = capacity(0, 0, false, 8);
 
-  // Count one subject per choice, including a paired lecture and lab.
-  function search(i, count, total, hasPE, lastDay) {
-    if (count > bestCourseCount && (count === target || lastDay === 8)) {
-      best = [...chosen];
-      bestCourseCount = count;
+  // Assign sections only after choosing subjects. Try the most constrained subject first.
+  function fit(remaining, occupied, picked) {
+    if (!remaining.length)
+      return picked
+        .slice()
+        .sort((a, b) => a.index - b.index)
+        .flatMap((x) => x.classes);
+    if (stop()) return null;
+    let first;
+    for (const pool of remaining) {
+      const options = pool.options.filter((o) => !hasScheduleConflict(occupied, o.sessions));
+      if (!options.length) return null;
+      if (!first || options.length < first.options.length) first = { pool, options };
     }
-    const needed = lastDay === 8 ? bestCourseCount + 1 : target;
-    if (bestCourseCount === target || count + capacity(i, total, hasPE, lastDay) < needed) return;
-    const pool = pools[i];
-    const nextTotal = total + pool.credits;
-    const nextPE = hasPE || pool.pe;
-    if (canAddCourse(pool, total, hasPE)) {
-      for (const { classes, sessions, last } of pool.options) {
-        if (last > lastDay || hasScheduleConflict(occupied, sessions)) continue;
-        chosen.push(...classes);
-        occupied.push(...sessions);
-        search(i + 1, count + 1, nextTotal, nextPE, lastDay);
-        occupied.length -= sessions.length;
-        chosen.length -= classes.length;
-        if (bestCourseCount === target) return;
+    const rest = remaining.filter((p) => p !== first.pool);
+    for (const o of first.options) {
+      const hit = fit(
+        rest,
+        occupied.concat(o.sessions),
+        picked.concat({ index: first.pool.index, classes: o.classes })
+      );
+      if (hit || truncated) return hit;
+    }
+    return null;
+  }
+
+  // Keep a feasible partial solution even when the search budget is exhausted.
+  function search(i, total, pe, goal, current) {
+    if (total > bestCredits) {
+      bestCredits = total;
+      best = current;
+    }
+    if (total === goal) {
+      best = current;
+      for (const day of [6, 7]) {
+        if (best.every((c) => c.sessions.every((s) => s.day <= day))) {
+          break;
+        }
+        const earlier = fit(
+          selected.map((p) => ({ ...p, options: p.options.filter((o) => o.last <= day) })),
+          [],
+          []
+        );
+        if (earlier) {
+          best = earlier;
+          break;
+        }
       }
+      return true;
     }
-    search(i + 1, count, total, hasPE, lastDay);
+    if (i >= pools.length || total + suffix[i] < goal || stop()) return false;
+    const pool = pools[i];
+    if (pool.options.length && total + pool.credits <= goal && canAddCourse(pool, total, pe, isSummer)) {
+      selected.push(pool);
+      const hit = fit(selected, [], []);
+      if (hit && search(i + 1, total + pool.credits, pe || pool.pe, goal, hit)) return true;
+      selected.pop();
+    }
+    return !truncated && search(i + 1, total, pe, goal, current);
   }
-
-  for (const lastDay of [6, 7, 8]) {
-    if (bestCourseCount === target) break;
-    search(0, 0, 0, false, lastDay);
+  const suffix = Array(pools.length + 1).fill(0);
+  for (let i = pools.length - 1; i >= 0; i--)
+    suffix[i] = suffix[i + 1] + (pools[i].options.length ? pools[i].credits : 0);
+  for (let goal = target; goal > 0 && goal >= bestCredits && !truncated; goal--) {
+    if (search(0, 0, false, goal, [])) break;
   }
-  // [LƯU Ý] Dùng key `courseCode|className|type` vì cặp LEC+LAB sau khi ghép sẽ dùng chung 1 regCode.
-  const chosenByClassKey = new Map(
-    best.map((cls) => [`${cls.courseCode}|${cls.className}|${cls.type}`, cls])
-  );
+  best = optimizeCampusProximity(best, pools);
   const selectedCourses = new Set(best.map((cls) => cls.courseCode));
-  const emptyCourses = pools.filter((pool) => !selectedCourses.has(pool.courseCode)).map((pool) => pool.courseCode);
-  const filteredCourseResults = courseResults.map((course) => ({
-    ...course,
-    classes: uniqueClasses(course.classes)
-      .map((cls) => chosenByClassKey.get(`${cls.courseCode}|${cls.className}|${cls.type}`))
-      .filter(Boolean),
-  }));
 
-  return { combinations: best.length ? [best] : [], emptyCourses, filteredCourseResults };
+  const exclusions = pools
+    .filter((p) => !selectedCourses.has(p.courseCode))
+    .map((pool) => ({
+      courseCode: pool.courseCode,
+      reason: explainExclusion(courseResults[pool.index], pool, best, isSummer, truncated),
+    }));
+  const emptyCourses = exclusions.map((row) => row.courseCode);
+  return { combinations: best.length ? [best] : [], emptyCourses, truncated, exclusions };
 }
 
+function explainExclusion(course, pool, combo, isSummer, truncated) {
+  if (!course.classes.length) return "không tìm thấy lớp";
+  if (!Number.isInteger(course.credits) || course.credits < 1 || course.credits > 4)
+    return "cần kiểm tra số tín chỉ";
+  if (!pool.options.length) {
+    if (course.classes.every((c) => c.slotsLeft === 0)) return "tất cả lớp đã hết chỗ";
+    if (!course.classes.some(isOpenClass)) return "không xác nhận được lớp còn mở và còn chỗ";
+    const diagnostics = {};
+    const options = buildCourseOptions(course, diagnostics);
+    if (!options.length) return diagnostics.reason || "không có lớp hợp lệ";
+    if (!options.some(isRegistrableOption)) return "thiếu hoặc không khớp mã đăng ký";
+    return "thiếu giờ học hoặc không còn buổi học hợp lệ";
+  }
+  const next = creditSummary([...combo, course], { isSummer });
+  if (next.peCount > 1) return "chỉ xếp tối đa một môn thể dục";
+  if (next.total > next.limit) return "thêm vào sẽ vượt " + next.limit + " tín chỉ";
+  let example;
+  for (const option of pool.options) {
+    const hit = option.classes.find((c) =>
+      combo.some((other) => hasScheduleConflict(c.sessions, other.sessions))
+    );
+    if (!hit) return truncated ? "đã chạm giới hạn tìm kiếm" : "chưa chọn trong phương án này";
+    if (!example) {
+      const other = combo.find((c) => hasScheduleConflict(hit.sessions, c.sessions));
+      example = hit.className + " [" + hit.type + "] trùng " + other.className + " [" + other.type + "]";
+    }
+  }
+  return "mọi phương án hợp lệ đều trùng lịch đã chọn, ví dụ " + example;
+}
 
 // Keep one row per registration. For a lecture/lab pair the tighter capacity wins.
 export function registrationPlan(combo) {
@@ -552,23 +952,30 @@ export function buildTxtExport(plan, term, backups = new Map()) {
 
 // A broken structured file must never fall through to the whitespace-separated legacy parser.
 export function parseRegistrationTxt(text) {
-  const lines = text.replace(/^\uFEFF/, "").trim().split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean);
-  const data = lines.filter(line => !line.startsWith("#"));
-  if (!lines.some(line => /^#\s*DTU-REG/i.test(line) || (!line.startsWith("#") && /[|@]/.test(line)))) {
-    if (data.some(line => /(?:^|[,;])\s*[A-Z]+-?\s+\d+[A-Z0-9]*(?=\s*[,;]|$)/i.test(line))) {
+  const lines = text
+    .replace(/^\uFEFF/, "")
+    .trim()
+    .split(/\r\n?|\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const data = lines.filter((line) => !line.startsWith("#"));
+  if (!lines.some((line) => /^#\s*DTU-REG/i.test(line) || (!line.startsWith("#") && /[|@]/.test(line)))) {
+    if (data.some((line) => /(?:^|[,;])\s*[A-Z]+-?\s+\d+[A-Z0-9]*(?=\s*[,;]|$)/i.test(line))) {
       throw new Error("Đây là danh sách mã môn. Hãy nhập ở tab Tiện ích để xếp lịch.");
     }
     return null;
   }
-  const headerLine = lines.find(line => /^#\s*DTU-REG\//i.test(line));
+  const headerLine = lines.find((line) => /^#\s*DTU-REG\//i.test(line));
   const header = headerLine?.match(/^# DTU-REG\/([12]) (\d+) (\d+)$/);
-  if (!data.length || lines.filter(line => /^#\s*DTU-REG/i.test(line)).length !== Number(!!header)) {
+  if (!data.length || lines.filter((line) => /^#\s*DTU-REG/i.test(line)).length !== Number(!!header)) {
     throw new Error("Tệp đăng ký thiếu tiêu đề hoặc dữ liệu hợp lệ.");
   }
   const term = header ? { year: header[2], semester: header[3] } : null;
   const backupMap = new Map();
   for (const line of lines) {
-    const bm = line.match(/^#\s*Backup:\s*([A-Z0-9._-]+)\s*->\s*([A-Z0-9._-]{9,})\s*@([1-9]\d*)\s*\|\s*(.+)$/i);
+    const bm = line.match(
+      /^#\s*Backup:\s*([A-Z0-9._-]+)\s*->\s*([A-Z0-9._-]{9,})\s*@([1-9]\d*)\s*\|\s*(.+)$/i
+    );
     if (!bm) {
       if (/^#\s*Backup:/i.test(line)) throw new Error("Sai định dạng dự phòng: " + line);
       continue;
@@ -587,8 +994,9 @@ export function parseRegistrationTxt(text) {
     });
   }
 
-  const seen = new Set(), subjects = new Set();
-  const rows = data.map(line => {
+  const seen = new Set(),
+    subjects = new Set();
+  const rows = data.map((line) => {
     const legacy = header?.[1] === "1";
     const match = legacy
       ? line.match(/^([A-Z0-9._-]+)\s*\|\s*([A-Z]+-? \d+[A-Z0-9]*)\s*\|\s*@([1-9]\d*)$/i)
@@ -603,7 +1011,16 @@ export function parseRegistrationTxt(text) {
     subjects.add(subject);
     const backupInfo = backupMap.get(code);
     const options = backupInfo
-      ? [{ code: backupInfo.code, subject, label: backupInfo.label, slots: backupInfo.slots, sessions: [], sameTime: backupInfo.sameTime }]
+      ? [
+          {
+            code: backupInfo.code,
+            subject,
+            label: backupInfo.label,
+            slots: backupInfo.slots,
+            sessions: [],
+            sameTime: backupInfo.sameTime,
+          },
+        ]
       : [];
     return {
       code,
@@ -658,10 +1075,12 @@ export function findBackupsForCombo(combo, courseResults = [], lowSlotThreshold 
     }
     const rejected = new Set();
     const candidates = registrationChoices(courseResult)
-      .filter(choice => {
+      .filter((choice) => {
         if (choice.code === item.code) return false;
-        const reason = choice.slots <= item.slots ? `số chỗ không vượt quá ${item.slots}`
-          : backupBlockReason(item, choice, queueItems);
+        const reason =
+          choice.slots <= item.slots
+            ? `số chỗ không vượt quá ${item.slots}`
+            : backupBlockReason(item, choice, queueItems);
         if (reason) rejected.add(reason);
         return !reason;
       })
@@ -678,11 +1097,15 @@ export function findBackupsForCombo(combo, courseResults = [], lowSlotThreshold 
         sameTime: sameSchedule(item.sessions, best.sessions),
       });
     } else if (reasons) {
-      const others = courseResult.classes.filter(c => c.regCode && c.regCode !== item.code);
-      if (others.some(c => c.slotsLeft === 0)) rejected.add("có lớp đã hết chỗ");
-      reasons.set(item.code, [...rejected].join("; ") || (others.length
-        ? "không có phương án đăng ký hợp lệ từ các lớp còn lại"
-        : "không tìm thấy mã đăng ký khác"));
+      const others = courseResult.classes.filter((c) => c.regCode && c.regCode !== item.code);
+      if (others.some((c) => c.slotsLeft === 0)) rejected.add("có lớp đã hết chỗ");
+      reasons.set(
+        item.code,
+        [...rejected].join("; ") ||
+          (others.length
+            ? "không có phương án đăng ký hợp lệ từ các lớp còn lại"
+            : "không tìm thấy mã đăng ký khác")
+      );
     }
   }
 
@@ -691,33 +1114,34 @@ export function findBackupsForCombo(combo, courseResults = [], lowSlotThreshold 
 
 // Xuất file .xlsx đồng bộ với UI bảng tọa độ XY: cột A là khung giờ (Y), các cột sau là Thứ (X),
 // nội dung từng ô trình bày giống card lịch học của app nhà trường; mã ĐK và số slot còn ghi ở phần ghi chú dưới bảng.
-export function buildExcelExport(combinations, backups = new Map()) {
-  const escapeXml = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+export function buildExcelExport(combinations, backups = new Map(), { isSummer = false, notices = [] } = {}) {
+  const escapeXml = (value) =>
+    String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
   const dayNames = { 2: "Thứ 2", 3: "Thứ 3", 4: "Thứ 4", 5: "Thứ 5", 6: "Thứ 6", 7: "Thứ 7", 8: "Chủ nhật" };
-  const formatMin = (totalMin) => `${String(Math.floor(totalMin / 60)).padStart(2, "0")}:${String(totalMin % 60).padStart(2, "0")}`;
-  const formatClassCell = (c) => [
-    c.courseName || c.courseCode,
-    `Lớp học: ${c.className}`,
-    ...(c.weeks ? [`Tuần: ${c.weeks}`] : []),
-    `Phòng: ${c.room || "Chưa có"}`,
-    `Cơ sở: ${c.campus || "Chưa có"}`,
-    `Hình thức: ${c.type || "Chưa rõ"}`,
-    `Giảng viên: ${c.lecturer || "Chưa có"}`,
-  ].join("\n");
+  const formatMin = (totalMin) =>
+    `${String(Math.floor(totalMin / 60)).padStart(2, "0")}:${String(totalMin % 60).padStart(2, "0")}`;
+  const formatClassCell = (c) =>
+    [
+      c.courseName || c.courseCode,
+      `Lớp học: ${c.className}`,
+      ...(c.weeks ? [`Tuần: ${c.weeks}`] : []),
+      `Phòng: ${c.room || "Chưa có"}`,
+      `Cơ sở: ${c.campus || "Chưa có"}`,
+      `Hình thức: ${c.type || "Chưa rõ"}`,
+      `Giảng viên: ${c.lecturer || "Chưa có"}`,
+    ].join("\n");
 
   const combo = combinations[0] || [];
   const slotMap = new Map();
   const cellMap = new Map();
   const daySet = new Set();
-  const unscheduled = [];
-
   for (const c of combo) {
-    const sessions = c.sessions?.length ? [...c.sessions] : parseScheduleSessions(c.scheduleText);
-    if (!sessions.length) {
-      unscheduled.push(c);
-      continue;
-    }
-    for (const s of sessions) {
+    for (const s of c.sessions) {
       daySet.add(s.day);
       const slotKey = `${s.startMin}-${s.endMin}`;
       if (!slotMap.has(slotKey)) {
@@ -730,7 +1154,7 @@ export function buildExcelExport(combinations, backups = new Map()) {
       }
       const cellKey = `${slotKey}|${s.day}`;
       if (!cellMap.has(cellKey)) cellMap.set(cellKey, []);
-      cellMap.get(cellKey).push(formatClassCell(c));
+      cellMap.get(cellKey).push(formatClassCell(classAtSession(c, s)));
     }
   }
 
@@ -745,11 +1169,6 @@ export function buildExcelExport(combinations, backups = new Map()) {
     tableRows.push(row);
   }
 
-  if (unscheduled.length) {
-    const row = ["Chưa có giờ", unscheduled.map(formatClassCell).join("\n\n"), ...activeDays.slice(1).map(() => "")];
-    tableRows.push(row);
-  }
-
   if (tableRows.length === 1) {
     tableRows.push(["Trống", "Không có lớp nào được xếp.", ...activeDays.slice(1).map(() => "")]);
   }
@@ -757,7 +1176,7 @@ export function buildExcelExport(combinations, backups = new Map()) {
   const noteRows = [];
   if (combo.length) {
     noteRows.push([]);
-    const { total, limit } = creditSummary(combo);
+    const { total, limit } = creditSummary(combo, { isSummer });
     noteRows.push([`Tổng tín chỉ: ${total}/${limit}`]);
     const plan = registrationPlan(combo);
     const printedBackups = new Set();
@@ -765,7 +1184,7 @@ export function buildExcelExport(combinations, backups = new Map()) {
       const slotsText = c.slotsLeft != null ? `còn ${c.slotsLeft} slot` : "không rõ slot";
       const regText = c.regCode ? `Mã ĐK: ${c.regCode}` : "chưa có mã ĐK";
       const typeText = c.type ? ` [${c.type}]` : "";
-      const index = plan.findIndex(row => row.code === c.regCode);
+      const index = plan.findIndex((row) => row.code === c.regCode);
       const priority = index < 0 ? "" : " | Ưu tiên " + (index + 1) + " (@" + plan[index].slots + ")";
       noteRows.push([`${c.className}${typeText}: ${slotsText} | ${regText}` + priority]);
 
@@ -773,44 +1192,63 @@ export function buildExcelExport(combinations, backups = new Map()) {
       if (backup && !printedBackups.has(c.regCode)) {
         printedBackups.add(c.regCode);
         const sameTag = backup.sameTime ? " (cùng giờ)" : "";
-        noteRows.push([`  ↳ Backup${sameTag}: ${backup.label} | còn ${backup.slots} slot | Mã ĐK: ${backup.code}`]);
+        noteRows.push([
+          `  ↳ Backup${sameTag}: ${backup.label} | còn ${backup.slots} slot | Mã ĐK: ${backup.code}`,
+        ]);
       }
     }
   }
 
+  for (const notice of notices) noteRows.push([notice]);
   const allRows = [...tableRows, ...noteRows];
   const colLetter = (index) => {
-    let column = "", n = index + 1;
-    while (n) { const digit = (n - 1) % 26; column = String.fromCharCode(65 + digit) + column; n = Math.floor((n - 1) / 26); }
+    let column = "",
+      n = index + 1;
+    while (n) {
+      const digit = (n - 1) % 26;
+      column = String.fromCharCode(65 + digit) + column;
+      n = Math.floor((n - 1) / 26);
+    }
     return column;
   };
 
   const columnWidths = headers.map((_, col) => {
     const maxLine = Math.max(
       col === 0 ? 16 : 28,
-      ...tableRows.flatMap((row) => String(row[col] ?? "").split("\n").map((line) => [...line].length + 3))
+      ...tableRows.flatMap((row) =>
+        String(row[col] ?? "")
+          .split("\n")
+          .map((line) => [...line].length + 3)
+      )
     );
     return Math.min(44, maxLine);
   });
-  const cols = columnWidths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("");
+  const cols = columnWidths
+    .map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`)
+    .join("");
 
-  const cell = (value, ref, styleIdx) => `<c r="${ref}" t="inlineStr" s="${styleIdx}"><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`;
+  const cell = (value, ref, styleIdx) =>
+    `<c r="${ref}" t="inlineStr" s="${styleIdx}"><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`;
 
-  const sheetRows = allRows.map((row, ri) => {
-    const number = ri + 1;
-    const isTableRow = ri < tableRows.length;
-    const maxLines = Math.max(1, ...row.map((v) => String(v ?? "").split("\n").length));
-    const rowHeight = ri === 0 ? 26 : isTableRow ? Math.max(24, maxLines * 15 + 10) : 20;
-    const cells = row.map((value, ci) => {
-      if (!isTableRow) {
-        const noteStyle = ri === tableRows.length + 1 ? 4 : 0;
-        return cell(value, `${colLetter(ci)}${number}`, noteStyle);
-      }
-      const styleIdx = ri === 0 ? 1 : ci === 0 ? 2 : 3;
-      return cell(value, `${colLetter(ci)}${number}`, styleIdx);
-    }).join("");
-    return `<row r="${number}" ht="${rowHeight}" customHeight="1">${cells}</row>`;
-  }).join("");
+  const sheetRows = allRows
+    .map((row, ri) => {
+      const number = ri + 1;
+      const isTableRow = ri < tableRows.length;
+      const maxLines = Math.max(1, ...row.map((v) => String(v ?? "").split("\n").length));
+      const rowHeight = ri === 0 ? 26 : isTableRow ? Math.max(24, maxLines * 15 + 10) : 20;
+      const cells = row
+        .map((value, ci) => {
+          if (!isTableRow) {
+            const noteStyle = ri === tableRows.length + 1 ? 4 : 0;
+            return cell(value, `${colLetter(ci)}${number}`, noteStyle);
+          }
+          const styleIdx = ri === 0 ? 1 : ci === 0 ? 2 : 3;
+          return cell(value, `${colLetter(ci)}${number}`, styleIdx);
+        })
+        .join("");
+      return `<row r="${number}" ht="${rowHeight}" customHeight="1">${cells}</row>`;
+    })
+    .join("");
 
   const lastColumn = colLetter(headers.length - 1);
   const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:${lastColumn}${allRows.length}"/><sheetViews><sheetView workbookViewId="0"><pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><cols>${cols}</cols><sheetData>${sheetRows}</sheetData></worksheet>`;
@@ -818,43 +1256,108 @@ export function buildExcelExport(combinations, backups = new Map()) {
   const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="3"><font><sz val="11"/><name val="Aptos"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Aptos"/></font><font><b/><color rgb="FF0F172A"/><sz val="11"/><name val="Aptos"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF245A81"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>${borderXml}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>`;
 
   const files = [
-    ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
-    ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
-    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Lịch học" sheetId="1" r:id="rId1"/></sheets></workbook>`],
-    ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+    [
+      "[Content_Types].xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
+    ],
+    [
+      "_rels/.rels",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    ],
+    [
+      "xl/workbook.xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Lịch học" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    ],
+    [
+      "xl/_rels/workbook.xml.rels",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
+    ],
     ["xl/styles.xml", stylesXml],
     ["xl/worksheets/sheet1.xml", sheet],
   ];
   return createStoredZip(files);
 }
 
-export async function buildScheduleBundle(combinations, txt, backups = new Map()) {
-  const bytes = await buildExcelExport(combinations, backups).arrayBuffer();
-  return createStoredZip([
-    ["lich_hoc_dtu.xlsx", new Uint8Array(bytes)],
-    ["dang_ky_dtu.txt", txt],
-  ], "application/zip");
+export async function buildScheduleBundle(combinations, txt, backups = new Map(), options = {}) {
+  const bytes = await buildExcelExport(combinations, backups, options).arrayBuffer();
+  return createStoredZip(
+    [
+      ["lich_hoc_dtu.xlsx", new Uint8Array(bytes)],
+      ["dang_ky_dtu.txt", txt],
+    ],
+    "application/zip"
+  );
 }
 
 function createStoredZip(files, type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
   const encoder = new TextEncoder();
-  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
-  const crc32 = (bytes) => { let crc = 0xFFFFFFFF; for (const byte of bytes) crc = crcTable[(crc ^ byte) & 0xFF] ^ (crc >>> 8); return (crc ^ 0xFFFFFFFF) >>> 0; };
-  const u16 = (arr, value) => { arr.push(value & 0xFF, (value >>> 8) & 0xFF); };
-  const u32 = (arr, value) => { u16(arr, value & 0xFFFF); u16(arr, value >>> 16); };
-  const locals = [], centrals = [];
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = (bytes) => {
+    let crc = 0xffffffff;
+    for (const byte of bytes) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const u16 = (arr, value) => {
+    arr.push(value & 0xff, (value >>> 8) & 0xff);
+  };
+  const u32 = (arr, value) => {
+    u16(arr, value & 0xffff);
+    u16(arr, value >>> 16);
+  };
+  const locals = [],
+    centrals = [];
   let offset = 0;
   for (const [path, content] of files) {
-    const name = encoder.encode(path), data = typeof content === "string" ? encoder.encode(content) : content;
-    const crc = crc32(data), local = [];
-    u32(local, 0x04034B50); u16(local, 20); u16(local, 0); u16(local, 0); u16(local, 0); u16(local, 0); u32(local, crc); u32(local, data.length); u32(local, data.length); u16(local, name.length); u16(local, 0);
+    const name = encoder.encode(path),
+      data = typeof content === "string" ? encoder.encode(content) : content;
+    const crc = crc32(data),
+      local = [];
+    u32(local, 0x04034b50);
+    u16(local, 20);
+    u16(local, 0);
+    u16(local, 0);
+    u16(local, 0);
+    u16(local, 0);
+    u32(local, crc);
+    u32(local, data.length);
+    u32(local, data.length);
+    u16(local, name.length);
+    u16(local, 0);
     locals.push(new Uint8Array(local), name, data);
     const central = [];
-    u32(central, 0x02014B50); u16(central, 20); u16(central, 20); u16(central, 0); u16(central, 0); u16(central, 0); u16(central, 0); u32(central, crc); u32(central, data.length); u32(central, data.length); u16(central, name.length); u16(central, 0); u16(central, 0); u16(central, 0); u16(central, 0); u32(central, 0); u32(central, offset);
+    u32(central, 0x02014b50);
+    u16(central, 20);
+    u16(central, 20);
+    u16(central, 0);
+    u16(central, 0);
+    u16(central, 0);
+    u16(central, 0);
+    u32(central, crc);
+    u32(central, data.length);
+    u32(central, data.length);
+    u16(central, name.length);
+    u16(central, 0);
+    u16(central, 0);
+    u16(central, 0);
+    u16(central, 0);
+    u32(central, 0);
+    u32(central, offset);
     centrals.push(new Uint8Array([...central, ...name]));
     offset += local.length + name.length + data.length;
   }
-  const centralSize = centrals.reduce((sum, bytes) => sum + bytes.length, 0), end = [];
-  u32(end, 0x06054B50); u16(end, 0); u16(end, 0); u16(end, files.length); u16(end, files.length); u32(end, centralSize); u32(end, offset); u16(end, 0);
+  const centralSize = centrals.reduce((sum, bytes) => sum + bytes.length, 0),
+    end = [];
+  u32(end, 0x06054b50);
+  u16(end, 0);
+  u16(end, 0);
+  u16(end, files.length);
+  u16(end, files.length);
+  u32(end, centralSize);
+  u32(end, offset);
+  u16(end, 0);
   return new Blob([...locals, ...centrals, new Uint8Array(end)], { type });
 }

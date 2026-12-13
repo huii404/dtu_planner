@@ -6,13 +6,7 @@ let cachedKeyPromise = null;
 async function getAesKey() {
   if (!cachedKeyPromise) {
     const keyBytes = new TextEncoder().encode(AES_KEY_TEXT);
-    cachedKeyPromise = crypto.subtle.importKey(
-      "raw",
-      keyBytes,
-      { name: "AES-CBC" },
-      false,
-      ["encrypt"]
-    );
+    cachedKeyPromise = crypto.subtle.importKey("raw", keyBytes, { name: "AES-CBC" }, false, ["encrypt"]);
   }
   return cachedKeyPromise;
 }
@@ -28,11 +22,7 @@ export async function encryptRegistrationPara(plainText) {
   const iv = new TextEncoder().encode(AES_IV_TEXT);
   const data = new TextEncoder().encode(plainText);
 
-  const cipherBuffer = await crypto.subtle.encrypt(
-    { name: "AES-CBC", iv },
-    key,
-    data
-  );
+  const cipherBuffer = await crypto.subtle.encrypt({ name: "AES-CBC", iv }, key, data);
 
   const bytes = new Uint8Array(cipherBuffer);
   let binary = "";

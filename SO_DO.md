@@ -1,10 +1,10 @@
-# Sơ đồ cây DTU Credit Helper
+# Sơ đồ cây DTU Planner
 
 Mở bản xem trước Markdown để xem sơ đồ tổng quan. Các cây chi tiết bên dưới đọc được trực tiếp trong trình soạn thảo. Tìm tên hàm bằng Ctrl+Shift+F để đi từ điều kiện đến mã nguồn.
 
 ```mermaid
 graph TD
-    A["DTU Credit Helper"] --> B["Tiện ích · tools.js"]
+    A["DTU Planner"] --> B["Tiện ích · tools.js"]
     A --> C["Đăng ký · popup.js"]
     B --> D["Tra cứu môn và lớp"]
     B --> E["Xếp lịch · courseSearch.js"]
@@ -43,48 +43,18 @@ Tìm & Xếp lịch
 
 ## Xếp lịch
 
-Điểm vào là `findValidSchedules`. Mục tiêu là xếp được nhiều môn nhất trong hạn mức. Một môn có thể chiếm hai dòng trên thời khóa biểu.
+[findValidSchedules](helper/courseSearch.js) trả về một lịch đề xuất. Tiện ích tra cứu toàn bộ danh sách trước khi chọn môn.
 
-```text
-findValidSchedules
-├─ Tạo phương án từng môn → scheduleOptions
-│  ├─ Chưa biết tín chỉ → bỏ môn và báo lý do
-│  ├─ isOpenClass → loại lớp đóng, hết chỗ hoặc không rõ số chỗ
-│  ├─ buildCourseOptions
-│  │  ├─ Có cả LEC và LAB → ghép cùng nhánh, không trùng giờ
-│  │  │  └─ A + A1 → 1 môn, số chỗ bằng phần ít chỗ hơn
-│  │  └─ Chỉ một loại → mỗi lớp là một lựa chọn
-│  └─ Cùng toàn bộ giờ và tuần, đủ mã → ưu tiên nhiều chỗ hơn
-├─ capacity → ước lượng số môn tối đa trước khi xét xung đột
-│  └─ Dùng chung canAddCourse với search để kiểm tra tín chỉ
-├─ search → thử theo thứ tự nhập, ngày sớm rồi ca sớm
-│  ├─ Lượt 1 → thứ 2–6
-│  ├─ Chưa đạt mục tiêu → lượt 2 cho phép thêm thứ 7
-│  ├─ Vẫn thiếu → lượt 3 cho phép Chủ nhật, giữ lịch nhiều môn nhất
-│  └─ Khi thử mỗi phương án
-│     ├─ Vượt tín chỉ hoặc đã có một môn thể dục và định thêm môn thể dục → bỏ
-│     ├─ Có buổi ngoài phạm vi ngày đang thử → thử lớp khác
-│     ├─ hasScheduleConflict → cùng thứ và chồng giờ?
-│     │  ├─ Không, kể cả hai ca nối tiếp → có thể xếp
-│     │  ├─ Có, nhưng hai khoảng tuần tách biệt → có thể xếp
-│     │  └─ Có, tuần giao nhau hoặc chưa rõ → thử lớp khác
-│     └─ Thử môn tiếp theo, quay lui nếu cần, có thể bỏ qua môn
-└─ renderScheduleResults → tổng tín chỉ, môn bị bỏ, lý do và lịch
-```
+1. Gộp mã môn trùng. Chỉ nhận môn có 1–4 tín chỉ nguyên, lớp còn chỗ, có giờ học và mã đăng ký hợp lệ.
+2. Ghép LEC và lớp đi kèm theo nhánh, ví dụ AB với AB1. Loại cặp trùng giờ. Trừ tuần hủy theo từng thứ và bỏ buổi dã ngoại khỏi lịch tuần.
+3. Tính trần khả thi theo tín chỉ trước khi xét giờ. Thử tổng cao trước rồi ưu tiên môn đứng trước trong TXT. Với mỗi tập môn, thử xếp môn ít lựa chọn lớp trước.
+4. Chỉ xem là trùng nếu cùng thứ, giao giờ và giao tuần. Khi thiếu tuần, coi như có thể giao tuần. Hai ca chỉ chạm giờ kết thúc không trùng.
+5. Khi đã chọn được tập môn, thử kết thúc tuần học vào thứ 6 rồi thứ 7. Có thể đổi sang cơ sở gần hơn nếu vẫn giữ lịch. Khoảng cách không chặn môn.
+6. Khi chạm giới hạn 60.000 bước, trả lịch tốt nhất đã tìm thấy và cảnh báo. explainExclusion giải thích theo lịch được chọn.
 
 ### Nhánh tín chỉ
 
-```text
-canAddCourse → kiểm tra khi thêm một môn
-├─ isPhysicalEducation → mã ES kèm số, khác ES 100, đúng 1 tín chỉ?
-│  ├─ Có, lịch đã có thể dục → bỏ phương án này dù còn dư tín chỉ
-│  └─ Có, chưa có thể dục → cho phép tổng mới đến 20
-└─ Môn thông thường
-   ├─ Lịch đã có thể dục → tổng mới tối đa 20
-   └─ Lịch chưa có thể dục → tổng mới tối đa 19
-```
-
-**Phạm vi:** mỗi lần xếp lịch độc lập. `creditSummary` gộp theo mã môn khi tính tổng cho giao diện và Excel. Hàng đợi gộp từ nhiều nguồn và các môn đã đăng ký trước trên MyDTU chưa được tính chung.
+Kỳ hè tối đa 11 TC. Kỳ chính tối đa 19 TC hoặc 20 TC nếu có một môn ES 1 TC, trừ ES 100. Tính theo môn, không cộng lặp LEC và LAB. Không cộng các môn đăng ký ngoài lịch.
 
 ## Dự phòng và xuất tệp
 
@@ -158,4 +128,4 @@ handleRegisterAll
 | Định dạng TXT | `buildTxtExport` và `parseRegistrationTxt` |
 | Phản hồi đăng ký | `classifyResult`, `submitCourse`, `handleRegisterAll` |
 
-Chạy `node --test test/credits.test.mjs` để kiểm tra nhánh tín chỉ. Xem [hướng dẫn sử dụng](README.md), [bảng tra lỗi](DANG_KY.md#bảng-tra-lỗi) và [so sánh với bản cũ](COMPARISON.md).
+Chạy `node tests/review-scheduling.test.mjs` để kiểm tra nhánh tín chỉ. Xem [hướng dẫn PDF](output/pdf/DTU-Planner.pdf), [hướng dẫn sử dụng](README.md), [bảng tra lỗi](DANG_KY.md#bảng-tra-lỗi) và [so sánh với bản cũ](COMPARISON.md).
