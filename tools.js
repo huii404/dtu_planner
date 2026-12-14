@@ -4,7 +4,9 @@ import {
   fetchClassesForCourse,
   subjectKey,
   findValidSchedules,
+  fieldTripNotices,
   creditSummary,
+  overloadNotes,
   classAtSession,
   isSummerSemester,
   buildExcelExport,
@@ -43,6 +45,7 @@ async function loadSemestersForYear(yearId, showBanner) {
       termOrder === 2 ? /học\s*kỳ\s*(ii|2)\b/i : termOrder === 3 ? /hè/i : /học\s*kỳ\s*(i|1)\b/i;
     const matched = semesters.find((s) => termPattern.test(s.label));
     if (matched) semSelect.value = matched.id;
+    syncOverload();
     toolsState.loaded = true;
   } catch (err) {
     semSelect.innerHTML = `<option value="">Lỗi tải học kỳ</option>`;
@@ -210,18 +213,20 @@ function renderScheduleResults(
   combinations,
   emptyCourses,
   onUseCombo,
-  { isSummer = false, notices = [] } = {}
+  { isSummer = false, overload = false, notices = [] } = {}
 ) {
   const summaryEl = el("cs-summary");
   const resultsEl = el("cs-results");
   resultsEl.innerHTML = "";
 
   const combo = combinations[0] || [];
-  const { total, limit } = creditSummary(combo, { isSummer });
+  const { total, limit } = creditSummary(combo, { isSummer, overload });
   const summary = [
     `Đã xếp ${courseResults.length - emptyCourses.length}/${courseResults.length} môn · ${total}/${limit} tín chỉ`,
   ];
-  summary.push(...notices);
+  const notes = overloadNotes(combo, { isSummer, overload });
+  if (notes.summary) summary.push(notes.summary);
+  summary.push(...fieldTripNotices(combo), ...notices);
   summaryEl.textContent = summary.join(" · ");
 
   combinations.forEach((combo, idx) => {
@@ -252,8 +257,8 @@ function renderScheduleResults(
       ? [
           "Ưu tiên ít chỗ trước · @ = chỗ còn lúc tra cứu",
           ...plan.map((row, i) => {
-            const credits = combo.find((cls) => cls.regCode === row.code).credits;
-            const base = `${i + 1}. ${row.subject} · ${credits} TC · ${row.code} @${row.slots}`;
+            const course = combo.find((cls) => cls.regCode === row.code);
+            const base = `${i + 1}. ${row.subject}${notes.tag(course)} · ${course.credits} TC · ${row.code} @${row.slots}`;
             const backup = backups?.get(row.code);
             if (!backup)
               return reasons.has(row.code)
@@ -280,7 +285,7 @@ function parseCourseInputList(rawText) {
     .filter((s) => s && !s.startsWith("#"));
 }
 
-function setExports(combinations, term, courseResults = [], { isSummer = false, notices = [] } = {}) {
+function setExports(combinations, term, courseResults = [], { isSummer = false, overload = false, notices = [] } = {}) {
   const combo = combinations[0] || [];
   const plan = registrationPlan(combo);
   const subjects = new Set(combo.map((cls) => cls.courseCode));
@@ -291,7 +296,7 @@ function setExports(combinations, term, courseResults = [], { isSummer = false, 
   const reasons = new Map();
   const backups = findBackupsForCombo(combo, courseResults, 5, reasons);
   const txt = complete ? buildTxtExport(plan, term, backups) : "";
-  toolsState.exports = { combinations, plan, txt, backups, reasons, isSummer, notices };
+  toolsState.exports = { combinations, plan, txt, backups, reasons, isSummer, overload, notices };
   el("export-excel").disabled = !combo.length;
   el("export-both").disabled = el("export-txt").disabled = !txt;
 }
@@ -305,7 +310,16 @@ function download(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function syncOverload() {
+  const semester = el("cs-semester");
+  const checkbox = el("cs-overload");
+  checkbox.disabled = !semester.value || isSummerSemester(semester.selectedOptions[0]?.textContent);
+  if (checkbox.disabled) checkbox.checked = false;
+}
+
 export function initToolsTab({ showBanner, clearBanner, onUseCombo }) {
+  el("cs-semester").addEventListener("change", syncOverload);
+  syncOverload();
   el("cs-year").addEventListener("change", () => {
     if (el("cs-year").value) loadSemestersForYear(el("cs-year").value, showBanner);
   });
@@ -360,7 +374,8 @@ export function initToolsTab({ showBanner, clearBanner, onUseCombo }) {
     const term = { year: el("cs-year").value, semester: semesterId };
     const semesterLabel = el("cs-semester").selectedOptions?.[0]?.textContent || "";
     const isSummer = isSummerSemester(semesterLabel);
-    setExports([], term, [], { isSummer });
+    const overload = !isSummer && el("cs-overload").checked;
+    setExports([], term, [], { isSummer, overload });
     el("btn-cs-search").disabled = true;
     el("cs-summary").textContent = `Đang tra cứu ${courseList.length} môn trên courses.duytan.edu.vn...`;
     el("cs-results").innerHTML = "";
@@ -373,17 +388,18 @@ export function initToolsTab({ showBanner, clearBanner, onUseCombo }) {
       const failed = courseList.filter((_, i) => results[i].status === "rejected");
       const { combinations, emptyCourses, exclusions, truncated } = findValidSchedules(courseResults, {
         isSummer,
+        overload,
       });
       const notices = exclusions.map((row) => row.courseCode + " — " + row.reason);
       if (failed.length) notices.push("Lỗi tra cứu " + failed.join(", "));
       if (truncated) notices.push("Đã chạm giới hạn tìm kiếm, lịch có thể chưa tối ưu");
-      setExports(combinations, term, courseResults, { isSummer, notices });
+      setExports(combinations, term, courseResults, { isSummer, overload, notices });
       renderScheduleResults(
         courseResults,
         combinations,
         emptyCourses,
         (plan, idx) => onUseCombo(plan, idx, term, courseResults),
-        { isSummer, notices }
+        { isSummer, overload, notices }
       );
       const summary = el("cs-summary");
       summary.textContent = `Kỳ ${semesterId} · ${summary.textContent}`;
@@ -405,6 +421,7 @@ export function initToolsTab({ showBanner, clearBanner, onUseCombo }) {
     download(
       buildExcelExport(toolsState.exports.combinations, toolsState.exports.backups, {
         isSummer: toolsState.exports.isSummer,
+        overload: toolsState.exports.overload,
         notices: toolsState.exports.notices,
       }),
       "lich_hoc_dtu.xlsx"
@@ -417,9 +434,9 @@ export function initToolsTab({ showBanner, clearBanner, onUseCombo }) {
   el("export-both").addEventListener("click", async () => {
     if (!toolsState.exports) return;
     try {
-      const { combinations, txt, backups, isSummer, notices } = toolsState.exports;
+      const { combinations, txt, backups, isSummer, overload, notices } = toolsState.exports;
       download(
-        await buildScheduleBundle(combinations, txt, backups, { isSummer, notices }),
+        await buildScheduleBundle(combinations, txt, backups, { isSummer, overload, notices }),
         "lich_va_dang_ky_dtu.zip"
       );
     } catch (error) {

@@ -45,8 +45,9 @@ Tiện ích Chrome giúp sinh viên Duy Tân tra cứu lớp, xếp thời khóa
 ## Cách đọc kết quả
 
 - Nếu hiện 6/8 môn và 14/19 tín chỉ, hai môn chưa được chọn. Xem lý do từng môn trước khi bổ sung mã khác. Số 19 là trần của lịch, không phải số tín chắc chắn đạt được.
-- Hai lớp cùng giờ có thể học nếu khác tuần. Ví dụ lớp học tuần 21–30 và hủy tuần 26–28 sẽ còn tuần 21–25 và 29–30. Kiểm tra riêng lịch bù và dã ngoại trên trang trường.
-- Khi cùng tổng tín chỉ, môn đầu danh sách được ưu tiên. Nếu có cảnh báo giới hạn tìm kiếm, lịch có thể chưa tối ưu. Thử rút gọn danh sách rồi xếp lại.
+- Khi chọn lớp cho từng môn, tiện ích thử các bậc chỗ trống từ cao xuống thấp (11 trở lên, 6–10, 4–5, 3, 2, 1). Với lớp ghép, bậc được tính theo phần còn ít chỗ nhất. Lớp ít chỗ vẫn được xét khi lịch khác không phù hợp. Hàng chờ đăng ký vẫn ưu tiên lớp ít chỗ trước.
+- Hai lớp cùng giờ có thể học nếu khác tuần. Ví dụ lớp học tuần 21–30 và hủy tuần 26–28 sẽ còn tuần 21–25 và 29–30. Buổi dã ngoại chưa rõ ngày được ghi chú riêng trên giao diện và Excel. Hãy xác nhận ngày đi với giảng viên nếu có cảnh báo trùng giờ.
+- Với mỗi tổng tín chỉ từ cao xuống thấp, tiện ích thử lịch thứ 2–6 trước, sau đó mới cho phép thứ 7 và cuối cùng là Chủ nhật. Trong cùng phạm vi ngày, ưu tiên môn đầu danh sách rồi xét bậc chỗ trống. Một môn cuối tuần ở đầu tệp có thể được thay bằng môn khác để giữ đủ tín chỉ trong tuần. Nếu chạm giới hạn tìm kiếm, lịch có thể chưa tối ưu.
 
 ## Nạp danh sách và đăng ký
 

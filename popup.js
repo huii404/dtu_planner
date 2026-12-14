@@ -392,7 +392,7 @@ function addCourseCodes(rawText, choices = []) {
   let added = 0;
   let updated = false;
   for (const code of codes) {
-    const existing = state.courses.find((c) => c.code === code);
+    const existing = state.courses.find((c) => c.code.toUpperCase() === code.toUpperCase());
     const primary = choices.find((choice) => choice.code === code);
     const options = primary?.options?.length
       ? primary.options
@@ -550,6 +550,10 @@ async function handleRegisterAll() {
   }
   if (state.courses.some((course) => !course.code || !/^[A-Z0-9._-]{9,}$/i.test(course.code))) {
     showBanner("error", "Danh sách có mã chưa phải mã đăng ký dài. Nạp lại TXT xuất từ Tiện ích.");
+    return;
+  }
+  if (new Set(state.courses.map(c => c.code.toUpperCase())).size !== state.courses.length) {
+    showBanner("warn", "Hàng đợi có mã lớp trùng nhau. Kiểm tra và xóa dòng trùng trước khi đăng ký.");
     return;
   }
   if (state.courses.some((c) => c.status === "unknown")) {

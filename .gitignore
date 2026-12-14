@@ -4,4 +4,4 @@ node_modules/
 Thumbs.db
 tmp/pdfs/
 pdf_image/*
-img/guide/*
+output/codex

@@ -282,9 +282,7 @@ export function parseScheduleSessions(scheduleText, weeks = "", meta = {}) {
       const idx = slotIdx++;
       const lineCampus = campusLines[idx] ?? "";
       const lineRoom = roomLines[idx] ?? "";
-      if (FIELD_TRIP_RE.test(lineCampus) || FIELD_TRIP_RE.test(lineRoom)) {
-        continue;
-      }
+      const fieldTrip = FIELD_TRIP_RE.test(lineCampus) || FIELD_TRIP_RE.test(lineRoom);
       const startMin = Number(m[2]) * 60 + Number(m[3]);
       const endMin = Number(m[4]) * 60 + Number(m[5]);
       if (endMin > startMin) {
@@ -301,7 +299,9 @@ export function parseScheduleSessions(scheduleText, weeks = "", meta = {}) {
           weekRanges
         );
         if (weekRanges.length && !ranges.length) continue;
-        sessions.push({
+        // The catalog gives a weekday and time but no separate trip date.
+        const target = fieldTrip ? meta.fieldTrips : sessions;
+        target?.push({
           room: lineRoom || (roomLines.length === 1 ? roomLines[0] : ""),
           day: currentDay,
           ...(ranges.length ? { weekRanges: ranges } : {}),
@@ -344,6 +344,20 @@ export function hasScheduleConflict(sessionsA, sessionsB) {
     }
   }
   return false;
+}
+
+export function fieldTripNotices(combo = []) {
+  const time = minutes => [Math.floor(minutes / 60), minutes % 60]
+    .map(n => String(n).padStart(2, "0")).join(":");
+  return combo.flatMap(cls => (cls.fieldTrips || []).map(trip => {
+    const conflicts = combo.filter(other => other !== cls && hasScheduleConflict([trip], other.sessions))
+      .map(other => other.className);
+    const day = trip.day === 8 ? "CN" : "T" + trip.day;
+    const location = trip.room ? " tại " + trip.room : "";
+    const warning = conflicts.length ? ", có thể trùng " + conflicts.join(", ") : "";
+    return cls.className + " — Dã ngoại " + day + " " + time(trip.startMin) + "–" +
+      time(trip.endMin) + location + ", cần xác nhận ngày" + warning;
+  }));
 }
 
 function isOpenClass(cls) {
@@ -522,7 +536,16 @@ function scheduleOptions(course) {
   };
 }
 
+// Rank complete registrations, not individual LEC/LAB rows. Keep scarce
+// options available for backtracking when safer ones conflict.
+function seatTier(option) {
+  const seats = Math.min(...option.map(c => c.slotsLeft));
+  return seats <= 3 ? seats : seats <= 5 ? 4 : seats <= 10 ? 5 : 6;
+}
+
 function compareOptions(a, b) {
+  const tierDiff = seatTier(b) - seatTier(a);
+  if (tierDiff) return tierDiff;
   const earliest = (option) =>
     option
       .flatMap((cls) => cls.sessions || [])
@@ -581,7 +604,7 @@ export async function fetchClassesForCourse(rawCourseCode, semesterId) {
   const searchDoc = parseHtml(await searchRes.text());
   const { courseId, courseName } = findCourseInfo(searchDoc, discipline, keyword1);
   if (!courseId) {
-    return { courseCode: display, classes: [] };
+    return { courseCode: display, courseFound: false, classes: [] };
   }
   const classUrl = `${COURSES_BASE}/CourseClassResult.aspx?courseid=${courseId}&semesterid=${encodeURIComponent(
     semesterId
@@ -620,6 +643,7 @@ export async function fetchClassesForCourse(rawCourseCode, semesterId) {
     const regStatus = cleanText(cells[10]?.textContent);
     const deployStatus = cleanText(cells[11]?.textContent);
 
+    const fieldTrips = [];
     classes.push({
       courseCode: display,
       courseName,
@@ -631,10 +655,12 @@ export async function fetchClassesForCourse(rawCourseCode, semesterId) {
       weeks,
       scheduleText,
       sessions: parseScheduleSessions(scheduleText, weeks, {
+        fieldTrips,
         campusLines,
         roomLines,
         defaultCampus: campusLines.find((c) => !FIELD_TRIP_RE.test(c)) || campus,
       }),
+      fieldTrips,
       room,
       campus,
       lecturer,
@@ -643,7 +669,7 @@ export async function fetchClassesForCourse(rawCourseCode, semesterId) {
     });
   }
 
-  return { courseCode: display, credits, classes };
+  return { courseCode: display, courseFound: true, credits, classes };
 }
 
 const SUMMER_CREDIT_LIMIT = 11;
@@ -652,25 +678,50 @@ export function isSummerSemester(semesterLabel = "") {
   return /\b(?:he|summer)\b/i.test(normalizeVietnamese(semesterLabel));
 }
 
-const creditLimit = (hasPE, isSummer = false) => (isSummer ? SUMMER_CREDIT_LIMIT : hasPE ? 20 : 19);
+const creditLimit = (hasPE, { isSummer, overload }) =>
+  isSummer ? SUMMER_CREDIT_LIMIT : (hasPE ? 20 : 19) + (overload ? 3 : 0);
 
 function isPhysicalEducation(course) {
   const code = subjectKey(course.courseCode);
   return course.credits === 1 && /^ES\d+$/.test(code) && code !== "ES100";
 }
 
-export function creditSummary(courses, { isSummer = false } = {}) {
+export function creditSummary(courses, options = {}) {
   const unique = [...new Map(courses.map((c) => [subjectKey(c.courseCode), c])).values()];
   const peCount = unique.filter(isPhysicalEducation).length;
   return {
     total: unique.reduce((sum, c) => sum + c.credits, 0),
     peCount,
-    limit: creditLimit(peCount === 1, isSummer),
+    limit: creditLimit(peCount === 1, options),
   };
 }
 
-function canAddCourse(pool, total, hasPE, isSummer = false) {
-  return !(hasPE && pool.pe) && total + pool.credits <= creditLimit(hasPE || pool.pe, isSummer);
+export function overloadNotes(combo, { overload, isSummer } = {}) {
+  const tags = new Map();
+  const tag = cls => tags.get(subjectKey(cls.courseCode)) || "";
+  if (!overload || isSummer) return { tag, summary: "" };
+
+  const { total, limit, peCount } = creditSummary(combo);
+  const extra = Math.max(0, total - limit);
+  const names = [];
+  let remaining = limit - peCount;
+  const unique = new Map(combo.map(c => [subjectKey(c.courseCode), c]));
+  for (const [key, c] of unique) {
+    if (isPhysicalEducation(c)) continue;
+    const used = Math.max(0, c.credits - remaining);
+    remaining = Math.max(0, remaining - c.credits);
+    if (used) {
+      tags.set(key, " [Học vượt +" + used + " TC]");
+      names.push(c.courseCode + " (+" + used + " TC)");
+    }
+  }
+  const summary = "Học vượt: " + extra + "/3 TC" +
+    (extra ? " · Gợi ý theo thứ tự nhập: " + names.join(", ") : " · Chưa vượt mức thường");
+  return { tag, summary };
+}
+
+function canAddCourse(pool, total, hasPE, options) {
+  return !(hasPE && pool.pe) && total + pool.credits <= creditLimit(hasPE || pool.pe, options);
 }
 
 function optimizeCampusProximity(best, pools) {
@@ -708,6 +759,7 @@ function optimizeCampusProximity(best, pools) {
       let bestSlots = optionMinSlots(entry.classes);
 
       for (const candidate of pool.allOptions) {
+        if (seatTier(candidate.classes) < seatTier(entry.classes)) continue;
         // Identical weekdays, hours and weeks preserve all existing conflict checks.
         if (!sameSchedule(currentSessions, candidate.sessions)) continue;
 
@@ -737,9 +789,9 @@ function optimizeCampusProximity(best, pools) {
   return flatten();
 }
 
-function maxReachableCredits(pools, isSummer) {
-  const regSize = creditLimit(false, isSummer);
-  const peSize = creditLimit(true, isSummer);
+function maxReachableCredits(pools, options) {
+  const regSize = creditLimit(false, options);
+  const peSize = creditLimit(true, options);
   const canReg = new Uint8Array(regSize + 1);
   const canPE = new Uint8Array(peSize + 1);
   canReg[0] = 1;
@@ -767,12 +819,18 @@ function maxReachableCredits(pools, isSummer) {
   return 0;
 }
 
-export function findValidSchedules(courseResults, { isSummer = false } = {}) {
+export function findValidSchedules(courseResults, options = {}) {
   const bySubject = new Map();
   for (const course of courseResults) {
     const key = subjectKey(course.courseCode) || course.courseCode;
     const existing = bySubject.get(key);
-    if (existing) existing.classes.push(...course.classes);
+    if (existing) {
+      existing.classes.push(...course.classes);
+      if (course.courseFound) {
+        existing.courseFound = true;
+        existing.credits ??= course.credits;
+      }
+    }
     else bySubject.set(key, { ...course, classes: [...course.classes] });
   }
   courseResults = [...bySubject.values()];
@@ -781,7 +839,6 @@ export function findValidSchedules(courseResults, { isSummer = false } = {}) {
     return {
       classes: classes.map((cls) => ({ ...cls, credits: course.credits })),
       sessions,
-      last: Math.max(0, ...sessions.map((s) => s.day)),
     };
   };
   const pools = courseResults.map((course, index) => {
@@ -804,8 +861,7 @@ export function findValidSchedules(courseResults, { isSummer = false } = {}) {
   let bestCredits = 0,
     nodes = 0,
     truncated = false;
-  const selected = [];
-  const target = maxReachableCredits(pools, isSummer);
+
   function stop() {
     if (++nodes > 60000) truncated = true;
     return truncated;
@@ -838,44 +894,48 @@ export function findValidSchedules(courseResults, { isSummer = false } = {}) {
   }
 
   // Keep a feasible partial solution even when the search budget is exhausted.
-  function search(i, total, pe, goal, current) {
+  function search(window, i, total, pe, goal, current) {
+    const { available, suffix } = window;
     if (total > bestCredits) {
       bestCredits = total;
       best = current;
     }
     if (total === goal) {
       best = current;
-      for (const day of [6, 7]) {
-        if (best.every((c) => c.sessions.every((s) => s.day <= day))) {
-          break;
-        }
-        const earlier = fit(
-          selected.map((p) => ({ ...p, options: p.options.filter((o) => o.last <= day) })),
-          [],
-          []
-        );
-        if (earlier) {
-          best = earlier;
-          break;
-        }
-      }
       return true;
     }
-    if (i >= pools.length || total + suffix[i] < goal || stop()) return false;
-    const pool = pools[i];
-    if (pool.options.length && total + pool.credits <= goal && canAddCourse(pool, total, pe, isSummer)) {
+    if (i >= available.length || total + suffix[i] < goal || stop()) return false;
+    const pool = available[i];
+    if (pool.options.length && total + pool.credits <= goal && canAddCourse(pool, total, pe, options)) {
       selected.push(pool);
       const hit = fit(selected, [], []);
-      if (hit && search(i + 1, total + pool.credits, pe || pool.pe, goal, hit)) return true;
+      if (hit && search(window, i + 1, total + pool.credits, pe || pool.pe, goal, hit)) return true;
       selected.pop();
     }
-    return !truncated && search(i + 1, total, pe, goal, current);
+    return !truncated && search(window, i + 1, total, pe, goal, current);
   }
-  const suffix = Array(pools.length + 1).fill(0);
-  for (let i = pools.length - 1; i >= 0; i--)
-    suffix[i] = suffix[i + 1] + (pools[i].options.length ? pools[i].credits : 0);
-  for (let goal = target; goal > 0 && goal >= bestCredits && !truncated; goal--) {
-    if (search(0, 0, false, goal, [])) break;
+  // At each credit target, try all weekday subject sets before opening the weekend.
+  const windows = [6, 7, 8].map(lastDay => {
+    const available = pools.map(pool => ({
+      ...pool,
+      options: pool.options.filter(o => o.sessions.every(s => s.day <= lastDay)),
+    }));
+    const suffix = Array(available.length + 1).fill(0);
+    for (let i = available.length - 1; i >= 0; i--) {
+      const pool = available[i];
+      suffix[i] = suffix[i + 1] + (pool.options.length ? pool.credits : 0);
+    }
+    const changed = lastDay === 6 || available.some(pool =>
+      pool.options.some(option => option.sessions.some(s => s.day === lastDay))
+    );
+    return { available, suffix, changed, max: maxReachableCredits(available, options) };
+  });
+  const selected = [];
+  goals: for (let goal = windows[2].max; goal > 0 && goal >= bestCredits && !truncated; goal--) {
+    for (const window of windows) {
+      if (!window.changed || goal > window.max) continue;
+      if (search(window, 0, 0, false, goal, []) || truncated) break goals;
+    }
   }
   best = optimizeCampusProximity(best, pools);
   const selectedCourses = new Set(best.map((cls) => cls.courseCode));
@@ -884,14 +944,15 @@ export function findValidSchedules(courseResults, { isSummer = false } = {}) {
     .filter((p) => !selectedCourses.has(p.courseCode))
     .map((pool) => ({
       courseCode: pool.courseCode,
-      reason: explainExclusion(courseResults[pool.index], pool, best, isSummer, truncated),
+      reason: explainExclusion(courseResults[pool.index], pool, best, options, truncated),
     }));
   const emptyCourses = exclusions.map((row) => row.courseCode);
   return { combinations: best.length ? [best] : [], emptyCourses, truncated, exclusions };
 }
 
-function explainExclusion(course, pool, combo, isSummer, truncated) {
-  if (!course.classes.length) return "không tìm thấy lớp";
+function explainExclusion(course, pool, combo, options, truncated) {
+  if (!course.classes.length)
+    return course.courseFound === false ? "không tìm thấy môn" : "không tìm thấy lớp";
   if (!Number.isInteger(course.credits) || course.credits < 1 || course.credits > 4)
     return "cần kiểm tra số tín chỉ";
   if (!pool.options.length) {
@@ -903,7 +964,7 @@ function explainExclusion(course, pool, combo, isSummer, truncated) {
     if (!options.some(isRegistrableOption)) return "thiếu hoặc không khớp mã đăng ký";
     return "thiếu giờ học hoặc không còn buổi học hợp lệ";
   }
-  const next = creditSummary([...combo, course], { isSummer });
+  const next = creditSummary([...combo, course], options);
   if (next.peCount > 1) return "chỉ xếp tối đa một môn thể dục";
   if (next.total > next.limit) return "thêm vào sẽ vượt " + next.limit + " tín chỉ";
   let example;
@@ -1114,7 +1175,8 @@ export function findBackupsForCombo(combo, courseResults = [], lowSlotThreshold 
 
 // Xuất file .xlsx đồng bộ với UI bảng tọa độ XY: cột A là khung giờ (Y), các cột sau là Thứ (X),
 // nội dung từng ô trình bày giống card lịch học của app nhà trường; mã ĐK và số slot còn ghi ở phần ghi chú dưới bảng.
-export function buildExcelExport(combinations, backups = new Map(), { isSummer = false, notices = [] } = {}) {
+export function buildExcelExport(combinations, backups = new Map(), options = {}) {
+  const { notices = [] } = options;
   const escapeXml = (value) =>
     String(value ?? "")
       .replace(/&/g, "&amp;")
@@ -1176,9 +1238,11 @@ export function buildExcelExport(combinations, backups = new Map(), { isSummer =
   const noteRows = [];
   if (combo.length) {
     noteRows.push([]);
-    const { total, limit } = creditSummary(combo, { isSummer });
+    const { total, limit } = creditSummary(combo, options);
     noteRows.push([`Tổng tín chỉ: ${total}/${limit}`]);
     const plan = registrationPlan(combo);
+    const notes = overloadNotes(combo, options);
+    if (notes.summary) noteRows.push([notes.summary]);
     const printedBackups = new Set();
     for (const c of combo) {
       const slotsText = c.slotsLeft != null ? `còn ${c.slotsLeft} slot` : "không rõ slot";
@@ -1186,7 +1250,7 @@ export function buildExcelExport(combinations, backups = new Map(), { isSummer =
       const typeText = c.type ? ` [${c.type}]` : "";
       const index = plan.findIndex((row) => row.code === c.regCode);
       const priority = index < 0 ? "" : " | Ưu tiên " + (index + 1) + " (@" + plan[index].slots + ")";
-      noteRows.push([`${c.className}${typeText}: ${slotsText} | ${regText}` + priority]);
+      noteRows.push([`${c.className}${typeText}${notes.tag(c)}: ${slotsText} | ${regText}` + priority]);
 
       const backup = c.regCode ? backups.get(c.regCode) : null;
       if (backup && !printedBackups.has(c.regCode)) {
@@ -1199,7 +1263,7 @@ export function buildExcelExport(combinations, backups = new Map(), { isSummer =
     }
   }
 
-  for (const notice of notices) noteRows.push([notice]);
+  for (const notice of [...fieldTripNotices(combinations[0]), ...notices]) noteRows.push([notice]);
   const allRows = [...tableRows, ...noteRows];
   const colLetter = (index) => {
     let column = "",
