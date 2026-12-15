@@ -15,7 +15,7 @@ function context() {
     ...state.detected,
     yearid: state.detected.yearid || el("year-id").value || "",
     semesterid: state.detected.semesterid || el("semester-id").value || "",
-    studentId: state.detected.studentId || el("student-id").value.trim(),
+    studentId: state.detected.studentId || "",
     curriculumId: state.detected.curriculumId || "",
   };
 }
@@ -46,14 +46,12 @@ function updateContextView() {
   else if (!studentId || !yearid || !semesterid) summary.push("Thiếu thông tin đăng ký, chưa thể gửi.");
   else if (!state.key || state.key !== queueKey()) summary.push("Đang nạp hàng đợi cho sinh viên này.");
   el("context-summary").textContent = summary.join(" · ");
-  el("student-field").hidden = !!state.detected.studentId;
   el("restore-draft").hidden = !state.savedDraft || !state.key;
 }
 
-function lockForm(busy, { keepStudentIdEnabled = false } = {}) {
+function lockForm(busy) {
   state.isBusy = busy;
   for (const id of [
-    "student-id",
     "restore-draft",
     "btn-import-txt",
     "btn-register-all",
@@ -61,11 +59,14 @@ function lockForm(busy, { keepStudentIdEnabled = false } = {}) {
     "captcha-input",
     "retry-count",
     "sort-slots",
+    "btn-clear-queue",
+    "btn-reset-unknown",
     "dashboard",
   ]) {
     el(id).disabled = busy;
   }
-  if (keepStudentIdEnabled) el("student-id").disabled = false;
+  el("btn-clear-queue").disabled = busy || !state.courses.length;
+  el("btn-reset-unknown").hidden = !state.courses.some((c) => c.status === "unknown");
   el("btn-register-all").disabled =
     busy ||
     state.ambiguousTerm ||
@@ -89,7 +90,7 @@ async function restoreQueue(initial = false) {
   const restoreVersion = ++queueRestoreVersion;
   const currentCourses = state.courses;
   const currentKey = state.key;
-  lockForm(true, { keepStudentIdEnabled: true });
+  lockForm(true);
   el("captcha-input").value = "";
   el("img-captcha").removeAttribute("src");
   try {
@@ -223,15 +224,6 @@ function saveChanges() {
   savePrefs().catch((err) => showBanner("error", err.message));
 }
 
-function moveCourse(item, delta) {
-  const index = state.courses.indexOf(item);
-  if (state.isBusy || index < 0 || !state.courses[index + delta]) return;
-  state.courses.splice(index, 1);
-  state.courses.splice(index + delta, 0, item);
-  renderCourses();
-  saveChanges();
-}
-
 function sortBySlots() {
   if (state.isBusy) return;
   state.courses.sort((a, b) => (a.slots ?? Infinity) - (b.slots ?? Infinity));
@@ -239,9 +231,33 @@ function sortBySlots() {
   saveChanges();
 }
 
+function clearQueue() {
+  if (state.isBusy || !state.courses.length) return;
+  state.courses = [];
+  el("captcha-input").value = "";
+  el("img-captcha").removeAttribute("src");
+  lockForm(false);
+  saveChanges();
+  showBanner("success", "Đã xóa hàng đợi.");
+}
+
+function resetUnknownCourses() {
+  if (state.isBusy) return;
+  let count = 0;
+  for (const course of state.courses) {
+    if (course.status === "unknown") {
+      course.status = "pending";
+      course.message = "Chờ đăng ký";
+      count++;
+    }
+  }
+  if (!count) return;
+  lockForm(false);
+  saveChanges();
+  showBanner("success", `Đã gỡ khóa ${count} lớp. Kiểm tra MyDTU trước khi đăng ký lại.`);
+}
+
 function renderCourses() {
-  const list = el("course-list");
-  list.innerHTML = "";
   const done = state.courses.filter((item) => item.status === "ok").length;
   el("progress").textContent = "Đã đăng ký " + done + "/" + state.courses.length;
   el("history").textContent =
@@ -258,108 +274,6 @@ function renderCourses() {
         ].join(" · ")
       )
       .join("\n") || "Chưa có lượt đăng ký.";
-
-  for (const item of state.courses) {
-    const li = document.createElement("li");
-    li.className = "course-item";
-
-    const info = document.createElement("div");
-    const codeDiv = document.createElement("div");
-    codeDiv.className = "course-code";
-    codeDiv.textContent = item.code + (item.slots != null ? " @" + item.slots : "");
-    codeDiv.title = item.subject || "Mã đăng ký lớp";
-
-    const statusDiv = document.createElement("div");
-    statusDiv.className = `course-status ${item.status === "ok" ? "ok" : item.status === "err" ? "err" : ""}`;
-    statusDiv.textContent = item.message || "Chờ đăng ký";
-
-    info.append(codeDiv, statusDiv);
-    if (item.options?.length && !["ok", "unknown"].includes(item.status)) {
-      const select = document.createElement("select");
-      select.title = "Chỉ tự đổi khi lớp chính hết chỗ. Kiểm tra lịch trước khi chọn.";
-      select.disabled = state.isBusy;
-      const none = document.createElement("option");
-      none.value = "";
-      none.textContent = "Không tự đổi lớp";
-      select.append(none);
-      for (const option of item.options) {
-        const choice = document.createElement("option");
-        choice.value = option.code;
-        const valid = allowedBackup(item, option, state.courses);
-        if (!valid && item.backup === option.code && item.status !== "running") item.backup = "";
-        choice.disabled = !valid;
-        const times = option.sessions?.length
-          ? option.sessions
-              .map(
-                (s) =>
-                  (s.day === 8 ? "CN" : "T" + s.day) +
-                  " " +
-                  [s.startMin, s.endMin]
-                    .map((m) => Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0"))
-                    .join("–")
-              )
-              .join(", ")
-          : option.sameTime
-            ? "Cùng giờ lớp chính"
-            : "trùng hoặc thiếu lịch";
-        choice.textContent =
-          "Dự phòng " +
-          option.label +
-          " · " +
-          option.code +
-          " · " +
-          (valid ? times : "trùng hoặc thiếu lịch");
-        select.append(choice);
-      }
-      select.value = item.backup || "";
-      select.addEventListener("change", () => {
-        item.backup = select.value;
-        saveChanges();
-      });
-      info.append(select);
-    }
-
-    const removeBtn = document.createElement("button");
-    removeBtn.type = "button";
-    removeBtn.className = "btn btn-icon";
-    removeBtn.textContent = "×";
-    removeBtn.disabled = state.isBusy;
-    removeBtn.addEventListener("click", () => {
-      state.courses = state.courses.filter((c) => c.code !== item.code);
-      renderCourses();
-      saveChanges();
-    });
-
-    li.append(info);
-    for (const delta of [-1, 1]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "btn btn-secondary";
-      button.textContent = delta < 0 ? "↑" : "↓";
-      button.title = delta < 0 ? "Tăng ưu tiên" : "Giảm ưu tiên";
-      button.disabled = state.isBusy || !state.courses[state.courses.indexOf(item) + delta];
-      button.addEventListener("click", () => moveCourse(item, delta));
-      li.append(button);
-    }
-    if (item.status === "unknown") {
-      const reconcile = document.createElement("button");
-      reconcile.type = "button";
-      reconcile.disabled = state.isBusy;
-      reconcile.textContent = "Đối chiếu";
-      reconcile.addEventListener("click", () => {
-        const answer = prompt(
-          "Kiểm tra " + item.code + " trên MyDTU. Nhập 1 nếu đã đăng ký, 0 nếu chắc chắn chưa đăng ký."
-        );
-        if (answer !== "1" && answer !== "0") return;
-        item.status = answer === "1" ? "ok" : "pending";
-        item.message = answer === "1" ? "Đã đăng ký" : "Chờ đăng ký";
-        renderCourses();
-        saveChanges();
-      });
-      li.append(reconcile);
-    } else li.append(removeBtn);
-    list.appendChild(li);
-  }
 }
 
 function addCourseCodes(rawText, choices = []) {
@@ -446,7 +360,7 @@ function addCourseCodes(rawText, choices = []) {
   }
 
   if (added > 0 || updated) {
-    renderCourses();
+    lockForm(false);
     saveChanges();
   }
   return added;
@@ -557,7 +471,7 @@ async function handleRegisterAll() {
     return;
   }
   if (state.courses.some((c) => c.status === "unknown")) {
-    showBanner("warn", "Hãy đối chiếu các lớp chưa rõ kết quả trên MyDTU trước.");
+    showBanner("warn", "Có lớp chưa rõ kết quả. Đối chiếu trên MyDTU rồi bấm Gỡ khóa hoặc Xóa hàng đợi.");
     return;
   }
   clearBanner();
@@ -737,10 +651,7 @@ async function init(params = new URLSearchParams()) {
         el("year-id").value = state.detected.yearid;
         el("semester-id").value = state.detected.semesterid;
         const studentId = state.detected.studentId;
-        if (!studentId) {
-          el("student-id").value =
-            previous?.studentId || (await chrome.storage.local.get("studentId")).studentId || "";
-        } else if (previous?.studentId && previous.studentId !== studentId) {
+        if (studentId && previous?.studentId && previous.studentId !== studentId) {
           showBanner("warn", "Thông tin trên MyDTU khác popup. Hãy kiểm tra lại.");
         }
       }
@@ -760,21 +671,9 @@ async function init(params = new URLSearchParams()) {
       lockForm(false);
     }
   });
-  let studentIdDebounce;
-  el("student-id").addEventListener("input", () => {
-    queueRestoreVersion++;
-    lockForm(true, { keepStudentIdEnabled: true });
-    window.clearTimeout(studentIdDebounce);
-    studentIdDebounce = window.setTimeout(() => {
-      const studentId = el("student-id").value.trim();
-      const remember = /^\d+$/.test(studentId)
-        ? chrome.storage.local.set({ studentId })
-        : chrome.storage.local.remove("studentId");
-      remember.catch((err) => showBanner("error", err.message));
-      restoreQueue();
-    }, 300);
-  });
   el("sort-slots").addEventListener("click", sortBySlots);
+  el("btn-clear-queue").addEventListener("click", clearQueue);
+  el("btn-reset-unknown").addEventListener("click", resetUnknownCourses);
   el("btn-import-txt").addEventListener("click", () => {
     el("file-import-txt").click();
   });
@@ -798,6 +697,9 @@ async function init(params = new URLSearchParams()) {
       else if (pageTerm.year && pageTerm.semester) await syncTerm(pageTerm);
       const plan = parsed?.rows;
       const codes = plan ? plan.map((row) => row.code).join(",") : text.replace(/^\uFEFF/, "");
+      if (state.courses.length > 0 && state.courses.every((c) => c.status !== "ok")) {
+        state.courses = [];
+      }
       const added = addCourseCodes(codes, plan);
       if (added < 0) return;
       if (plan) {
@@ -852,9 +754,8 @@ async function init(params = new URLSearchParams()) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  const { name, version } = chrome.runtime.getManifest();
+  const { version } = chrome.runtime.getManifest();
   document.querySelector(".app-version").textContent = "v" + version;
-  document.querySelector(".footer").textContent = name + " · v" + version;
   const params = new URLSearchParams(location.search);
   // Keep a single queue editor across the popup and extension tabs.
   const options = params.has("source") ? { signal: AbortSignal.timeout(3000) } : { ifAvailable: true };

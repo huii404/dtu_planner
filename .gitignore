@@ -5,3 +5,6 @@ Thumbs.db
 tmp/pdfs/
 pdf_image/*
 output/codex
+tests/*
+schedule/*
+

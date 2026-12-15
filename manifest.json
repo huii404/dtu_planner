@@ -11,7 +11,8 @@
   },
   "permissions": [
     "tabs",
-    "storage"
+    "storage",
+    "downloads"
   ],
   "host_permissions": [
     "https://mydtu.duytan.edu.vn/*",

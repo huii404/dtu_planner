@@ -12,7 +12,6 @@ import {
   buildExcelExport,
   registrationPlan,
   buildTxtExport,
-  buildScheduleBundle,
   findBackupsForCombo,
 } from "./helper/courseSearch.js";
 import { detectTermByDate } from "./helper/term.js";
@@ -310,6 +309,42 @@ function download(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * Downloads multiple blobs into a subfolder inside the browser's Downloads directory.
+ */
+async function downloadFolder(files, folderName) {
+  if (!chrome?.downloads?.download) {
+    for (const { blob, filename } of files) download(blob, filename);
+    return false;
+  }
+  for (const { blob, filename } of files) {
+    const url = URL.createObjectURL(blob);
+    try {
+      await chrome.downloads.download({
+        url,
+        filename: `${folderName}/${filename}`,
+        conflictAction: "uniquify",
+        saveAs: false,
+      });
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+  }
+  return true;
+}
+
+function createExcelBlob(exp) {
+  return buildExcelExport(exp.combinations, exp.backups, {
+    isSummer: exp.isSummer,
+    overload: exp.overload,
+    notices: exp.notices,
+  });
+}
+
+function createTxtBlob(exp) {
+  return new Blob([exp.txt], { type: "text/plain;charset=utf-8" });
+}
+
 function syncOverload() {
   const semester = el("cs-semester");
   const checkbox = el("cs-overload");
@@ -418,26 +453,28 @@ export function initToolsTab({ showBanner, clearBanner, onUseCombo }) {
 
   el("export-excel").addEventListener("click", () => {
     if (!toolsState.exports) return;
-    download(
-      buildExcelExport(toolsState.exports.combinations, toolsState.exports.backups, {
-        isSummer: toolsState.exports.isSummer,
-        overload: toolsState.exports.overload,
-        notices: toolsState.exports.notices,
-      }),
-      "lich_hoc_dtu.xlsx"
-    );
+    download(createExcelBlob(toolsState.exports), "lich_hoc_dtu.xlsx");
   });
   el("export-txt").addEventListener("click", () => {
     if (!toolsState.exports) return;
-    download(new Blob([toolsState.exports.txt], { type: "text/plain;charset=utf-8" }), "dang_ky_dtu.txt");
+    download(createTxtBlob(toolsState.exports), "dang_ky_dtu.txt");
   });
   el("export-both").addEventListener("click", async () => {
     if (!toolsState.exports) return;
+    const folder = "lich_va_dang_ky_dtu";
     try {
-      const { combinations, txt, backups, isSummer, overload, notices } = toolsState.exports;
-      download(
-        await buildScheduleBundle(combinations, txt, backups, { isSummer, overload, notices }),
-        "lich_va_dang_ky_dtu.zip"
+      const savedInFolder = await downloadFolder(
+        [
+          { blob: createExcelBlob(toolsState.exports), filename: "lich_hoc_dtu.xlsx" },
+          { blob: createTxtBlob(toolsState.exports), filename: "dang_ky_dtu.txt" },
+        ],
+        folder
+      );
+      showBanner(
+        "success",
+        savedInFolder
+          ? `Đã lưu Excel + TXT vào thư mục Downloads/${folder}.`
+          : "Đã tải riêng Excel và TXT."
       );
     } catch (error) {
       showBanner("error", error.message);

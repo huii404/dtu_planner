@@ -11,8 +11,8 @@
     <header class="app-header">
       <img src="img/logo.png" alt="Logo" class="app-logo" />
       <span class="app-title">DTU Planner</span>
-      <button id="dashboard" class="btn btn-secondary" type="button" disabled>Mở trang riêng</button>
       <span class="app-version"></span>
+      <button id="dashboard" class="btn btn-secondary btn-sm" type="button" disabled>Mở trang riêng</button>
     </header>
 
     <div id="not-dtu-banner" class="banner warn">
@@ -32,28 +32,27 @@
           <div id="context-summary" title="Năm học và học kỳ được lấy từ URL MyDTU."></div>
           <input type="hidden" id="year-id" />
           <input type="hidden" id="semester-id" />
-          <div id="student-field" class="field" hidden>
-              <label for="student-id">Mã SV</label>
-              <input id="student-id" type="text" inputmode="numeric" />
-          </div>
           <button id="restore-draft" class="btn btn-secondary" type="button" hidden>Nạp danh sách tạm</button>
         </div>
 
         <div class="card">
-          <div class="field">
-            <label for="file-import-txt">Mã đăng ký lớp</label>
-            <div class="row">
-              <button id="btn-import-txt" class="btn btn-secondary" type="button" title="Nhập từ .txt">
-                Nạp TXT
-              </button>
-              <input id="file-import-txt" type="file" accept=".txt,text/plain" class="hidden" />
-            </div>
-          </div>
-          <div class="queue-toolbar">
+          <div class="queue-header">
+            <span class="section-title">Hàng đợi đăng ký</span>
             <span id="progress" aria-live="polite"></span>
-            <button type="button" class="btn btn-secondary" id="sort-slots">Ít chỗ trước</button>
           </div>
-          <ul id="course-list" class="course-list"></ul>
+          <div class="row">
+            <button id="btn-import-txt" class="btn btn-secondary btn-fill" type="button" title="Nhập từ .txt">
+              Nạp TXT
+            </button>
+            <button type="button" class="btn btn-secondary btn-fill" id="sort-slots">Ít chỗ trước</button>
+            <button type="button" class="btn btn-secondary" id="btn-clear-queue" title="Xóa hàng đợi hiện tại">
+              Xóa
+            </button>
+            <input id="file-import-txt" type="file" accept=".txt,text/plain" class="hidden" />
+          </div>
+          <button id="btn-reset-unknown" class="btn btn-secondary btn-reset-unknown" type="button" hidden>
+            Đã đối chiếu MyDTU — Gỡ khóa đăng ký
+          </button>
         </div>
 
         <div class="card">
@@ -73,7 +72,6 @@
               max="5"
               value="1"
               title="Số lần thử lại khi lỗi mạng ở bước Temp"
-              style="width: 52px"
             />
             <button id="btn-register-all" class="btn btn-success" type="button">
               Đăng ký
@@ -89,7 +87,7 @@
       <section id="tab-tools" class="hidden">
         <div class="card">
           <div class="section-title">Tra cứu & Xếp lịch</div>
-          <div class="grid-2" style="margin-bottom: 8px">
+          <div class="grid-2">
             <div class="field">
               <label for="cs-year">Năm học</label>
               <select id="cs-year">
@@ -120,26 +118,24 @@
             </div>
           </div>
 
-          <label class="row"><input type="checkbox" id="cs-overload" /> Học vượt (+3 tín chỉ)</label>
+          <label class="checkbox-row"><input type="checkbox" id="cs-overload" /> Học vượt (+3 tín chỉ)</label>
 
           <div class="row">
-            <button id="btn-cs-search" class="btn btn-primary" type="button" style="flex: 1">
+            <button id="btn-cs-search" class="btn btn-primary btn-fill" type="button">
               Tìm & Xếp lịch
             </button>
           </div>
-          <div class="row" style="margin-top: 6px">
-            <button id="export-both" class="btn btn-primary" type="button" disabled>Excel + TXT (.zip)</button>
+          <div class="row export-row">
+            <button id="export-both" class="btn btn-secondary btn-fill" type="button" disabled>Excel + TXT</button>
             <button id="export-excel" class="btn btn-secondary" type="button" disabled>Excel</button>
             <button id="export-txt" class="btn btn-secondary" type="button" disabled>TXT đăng ký</button>
           </div>
 
-          <div id="cs-summary" style="font-size: 12px; margin-top: 8px; color: var(--muted)"></div>
+          <div id="cs-summary" class="cs-summary"></div>
           <div id="cs-results" class="combo-list"></div>
         </div>
 
       </section>
     </div>
-
-    <div class="footer">DTU Planner</div>
   </body>
 </html>
