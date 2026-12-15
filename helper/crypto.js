@@ -1,11 +1,12 @@
 const AES_KEY_TEXT = "AMINHAKEYTEM32NYTES1234567891234";
-const AES_IV_TEXT = "7061737323313233";
+const encoder = new TextEncoder();
+const iv = encoder.encode("7061737323313233");
 
 let cachedKeyPromise = null;
 
 async function getAesKey() {
   if (!cachedKeyPromise) {
-    const keyBytes = new TextEncoder().encode(AES_KEY_TEXT);
+    const keyBytes = encoder.encode(AES_KEY_TEXT);
     cachedKeyPromise = crypto.subtle.importKey("raw", keyBytes, { name: "AES-CBC" }, false, ["encrypt"]);
   }
   return cachedKeyPromise;
@@ -19,8 +20,7 @@ async function getAesKey() {
  */
 export async function encryptRegistrationPara(plainText) {
   const key = await getAesKey();
-  const iv = new TextEncoder().encode(AES_IV_TEXT);
-  const data = new TextEncoder().encode(plainText);
+  const data = encoder.encode(plainText);
 
   const cipherBuffer = await crypto.subtle.encrypt({ name: "AES-CBC", iv }, key, data);
 

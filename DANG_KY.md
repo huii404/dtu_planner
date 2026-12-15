@@ -8,7 +8,7 @@ Mã nguồn chạy trực tiếp từ thư mục chứa [manifest.json](manifest
 
 1. Trong trang quản lý tiện ích Chrome, tắt bản có nhãn [TEST] nếu đã cài. Reload bản chính rồi tải lại tab MyDTU để cả popup và content script cùng dùng mã mới.
 2. Đăng nhập và mở trang đăng ký của MyDTU. Tiện ích tự lấy năm, kỳ và mã khung từ trang/nút Đăng ký; nếu không đọc được năm/kỳ thì có thể bổ sung từ lịch đã chọn hoặc tiêu đề TXT. Không có ô nhập mã khung. Nếu mã khung chưa được nhận diện, hãy mở trang MyDTU có danh sách lớp và nút **Đăng ký**, rồi tải lại trang. Hãy kiểm tra trạng thái thông tin trước khi gửi.
-3. Nên chọn **Mở trang riêng** trước khi nhập Captcha. Giữ cả trang riêng lẫn tab MyDTU gốc mở. Có thể đổi tab để làm việc khác. Trang riêng gửi tới đúng tab nguồn, không tự chuyển sang tab MyDTU khác. Chỉ một cửa sổ điều khiển hàng đợi tại một thời điểm trong cùng bản cài.
+3. Có thể dùng popup hoặc **Mở trang riêng**. Vòng đăng ký chạy trong content script của tab MyDTU. Đóng popup hoặc trang riêng vẫn tiếp tục chạy. Giữ tab MyDTU gốc mở và không tải lại/chuyển trang. Mở lại giao diện để xem tiến độ. Có thể chuyển sang tab khác.
 4. Trong **Tiện ích**, chọn năm và kỳ tương ứng, nhập mã môn như `DS 371, ENG 337`, chọn **Tìm & Xếp lịch**, xem lịch rồi **Nạp vào Đăng ký**. Kiểm tra dòng báo môn lỗi hoặc không xếp được. Ở tab **Đăng ký**, nạp danh sách bằng nút **Nạp TXT** (không có ô nhập tay từng mã lớp). Dòng bắt đầu bằng `#` là chú thích.
 5. Lớp mới từ Tiện ích hoặc TXT đã xuất được nạp theo số chỗ tăng dần. Các lớp có sẵn giữ nguyên vị trí. Chỉnh thứ tự bằng ↑ và ↓ hoặc bấm **Ít chỗ trước** để sắp toàn bộ hàng đợi, đưa mã không có số liệu xuống cuối. Với cặp LEC/LAB, số chỗ được tính theo phần còn ít chỗ hơn. Dữ liệu chỗ không cập nhật theo thời gian thực.
 6. Nếu muốn, chọn một lớp dự phòng trong danh sách của từng môn. Kiểm tra lựa chọn tự động cho lớp còn tối đa 5 chỗ. Chọn **Không tự đổi lớp** nếu muốn tắt. Đọc kỹ mã lớp và giờ học. Bấm **Tải lại** để lấy ảnh, tự nhập Captcha rồi bấm **Đăng ký**. Ô số bên cạnh Captcha là số lần thử lại khi gặp lỗi mạng ở Temp, từ 0 đến 5.
@@ -61,7 +61,7 @@ Ví dụ chọn A làm lớp chính và B dự phòng cùng môn. Khi nạp từ
 | Dấu hiệu hoặc mã nhật ký | Ý nghĩa và cách xử lý |
 |---|---|
 | Không tìm thấy tab, không kết nối được | Mở đúng MyDTU, đăng nhập, F5 tab gốc. Nếu tab đã đóng, mở lại extension từ tab mới. Đối chiếu lớp đang gửi trước khi tiếp tục. |
-| Trang đăng ký đang mở | Quay lại trang riêng. Đóng trang riêng khi đã hoàn tất nếu muốn điều khiển bằng popup. |
+| Đang có lượt đăng ký | Mở lại popup hoặc trang riêng để xem tiến độ. Không bắt đầu lượt khác. |
 | Không thêm được lớp | Chờ tải xong hàng đợi. Kiểm tra mã trùng, học kỳ, định dạng TXT và phân biệt tệp mã môn để tra cứu với tệp mã đăng ký. |
 | Năm hoặc kỳ khác / context | Kiểm tra bộ mã trên trang trường, biểu mẫu và lần tra cứu. Nếu đổi kỳ, tìm lại lịch. Thông tin đọc được trên trang khác dữ liệu sắp gửi sẽ làm dừng lô. |
 | captcha | Nhập ảnh mới và bấm lại. Các lớp chưa tới lượt vẫn chờ. Lỗi mạng khi kiểm tra Captcha không tự coi là nhập sai. |
@@ -70,7 +70,7 @@ Ví dụ chọn A làm lớp chính và B dự phòng cùng môn. Khi nạp từ
 | forbidden / HTTP 403 | MyDTU từ chối quyền truy cập. Kiểm tra tài khoản và quyền đăng ký. |
 | session / chuyển về đăng nhập | Đăng nhập lại, kiểm tra sinh viên và kỳ. Nếu mất phiên sau khi gửi và hiện unknown, đối chiếu trước. |
 | rejected / full | Bị từ chối hoặc lớp đầy. Đọc thông báo tại dòng lớp. Chỉ full mới có thể chuyển dự phòng. |
-| unknown / Cần đối chiếu | Chưa biết máy chủ đã ghi nhận hay chưa. Không bấm gửi lại liên tục. Kiểm tra MyDTU rồi chọn **Đối chiếu**, nhập **1** nếu đã đăng ký, **0** nếu chắc chắn chưa đăng ký. Hủy nếu chưa xác định. Cả hàng đợi tạm dừng khi còn lớp chưa rõ. |
+| unknown / Cần đối chiếu | Chưa biết máy chủ đã ghi nhận hay chưa. Cả hàng đợi tạm dừng. Chỉ bấm **Gỡ khóa** nếu đã kiểm tra trên MyDTU và chắc chắn các lớp chưa rõ kết quả đều chưa được ghi nhận. Nếu đã đăng ký, chỉ nạp lại các lớp còn thiếu sau khi đối chiếu. |
 | ok | Phản hồi khớp mẫu thành công hoặc người dùng xác nhận đã đăng ký. Đối chiếu trên cổng trường nếu có nghi ngờ. |
 | Tiện ích báo lỗi năm hoặc kỳ | Chuyển lại tab Tiện ích để tải lại. Nếu một môn tra cứu lỗi, các môn khác vẫn có thể xếp lịch. |
 
@@ -78,13 +78,14 @@ Ví dụ chọn A làm lớp chính và B dự phòng cùng môn. Khi nạp từ
 
 Mỗi dòng nhật ký có thời điểm, mã lớp, loại kết quả, tổng thời gian và thời gian từng bước Temp, Add nếu nhận được số liệu. Đơn vị là ms. Tổng thời gian gồm mã hóa, truyền tin và chờ thử lại, không gồm bước kiểm tra Captcha chung. Có thể thấy nhiều Temp trong cùng lượt. Nếu mất kênh tin nhắn thì thiếu số liệu từng bước.
 
-Mỗi dòng lớp giữ tối đa 20 lần thử trong chrome.storage.local theo khóa `queue:v1:<sinh viên>:<khung>:<năm>:<kỳ>`. Xóa dòng xóa cả nhật ký của dòng trong tiện ích, không hủy đăng ký trên MyDTU. Không lưu Captcha, cookie, chuỗi mã hóa hoặc thông báo gốc trong nhật ký. Khi mở trang riêng, bốn mã được chuyển tạm qua chrome.storage.session. Mở lại sau gián đoạn sẽ đổi running thành unknown. Đóng trang điều phối sẽ ngừng vòng lặp, yêu cầu đã gửi có thể vẫn hoàn tất.
+Mỗi lớp giữ tối đa 20 lần thử trong chrome.storage.local theo khóa `queue:v1:<sinh viên>:<khung>:<năm>:<kỳ>`. Nhật ký không lưu Captcha, cookie, chuỗi mã hóa hoặc thông báo gốc. chrome.storage.session giữ ID tab nguồn để kết nối lại. Khi tab nguồn mất, lớp còn ở trạng thái running được hiển thị là unknown. Không tự gửi lại Add khi mất phản hồi. Khóa giữa các tab không bao phủ trình duyệt, hồ sơ hoặc thiết bị khác. Xóa hàng đợi sẽ xóa cả lịch sử chống gửi lại trong tiện ích.
 
 ## Tra cứu mã nguồn
 
 | File | Vị trí cần xem |
 |---|---|
-| [popup.js](popup.js) | init, openDashboard và khóa dtu-queue quản lý trang. restoreQueue và savePrefs lưu tiến độ. renderCourses, sortBySlots, moveCourse quản lý ưu tiên. handleRegisterAll, submitCourse, registerWithRetry quyết định luồng gửi. |
+| [popup.js](popup.js) | Quản lý giao diện, gửi lệnh bắt đầu và theo dõi tiến độ trong storage. |
+| [helper/registration.js](helper/registration.js) | Vòng đăng ký, khóa chống chạy trùng, lưu tiến độ và xử lý lớp dự phòng. |
 | [content-script.js](content-script.js) | extractPageContext đọc dữ liệu. fetchWithTimeout giới hạn 10 giây mỗi yêu cầu kể cả đọc body. handleRegisterClass gọi Temp rồi AddClassProcessing. classifyResult phân loại phản hồi theo mẫu hẹp. |
 | [tools.js](tools.js) | loadToolsOptions, parseCourseInputList, initToolsTab và renderScheduleResults xử lý tra cứu, năm/kỳ và nạp tổ hợp. |
 | [helper/courseSearch.js](helper/courseSearch.js) | fetchCatalog giới hạn 12 giây. buildCourseOptions ghép LEC/LAB. registrationChoices, findBackupsForCombo, sameSchedule, sameSubject và allowedBackup tạo và kiểm tra dự phòng. findValidSchedules chọn lịch. |

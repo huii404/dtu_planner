@@ -1,8 +1,8 @@
 {
   "name": "DTU Planner",
-  "description": "Hỗ trợ đăng ký tín chỉ & xếp lịch MyDTU (MV3)",
+  "description": "Hỗ trợ đăng ký & xếp lịch",
   "manifest_version": 3,
-  "version": "2.1.0",
+  "version": "2.3.0",
   "icons": {
     "16": "/img/logo.png",
     "32": "/img/logo.png",
@@ -21,6 +21,10 @@
   "action": {
     "default_popup": "popup.html"
   },
+  "web_accessible_resources": [{
+    "resources": ["helper/registration.js", "helper/crypto.js", "helper/courseSearch.js"],
+    "matches": ["https://mydtu.duytan.edu.vn/*"]
+  }],
   "content_scripts": [
     {
       "matches": [

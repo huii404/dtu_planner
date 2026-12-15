@@ -16,8 +16,9 @@ graph TD
     F --> K["Excel · TXT · ZIP"]
     C --> L["Nhận diện MyDTU"]
     C --> M["Hàng đợi và lưu trữ"]
-    C --> N["Gửi từng lớp · content-script.js"]
-    N --> O["Kết quả và đối chiếu"]
+    C --> N["Theo dõi · storage"]
+    N --> P["Vòng đăng ký · content-script.js"]
+    P --> O["Kết quả và đối chiếu"]
 ```
 
 [Tra cứu](#tra-cứu) · [Xếp lịch](#xếp-lịch) · [Dự phòng và xuất tệp](#dự-phòng-và-xuất-tệp) · [Hàng đợi](#hàng-đợi) · [Đăng ký](#đăng-ký) · [Bảo trì](#bảo-trì)
@@ -75,7 +76,7 @@ setExports
 
 ## Hàng đợi
 
-[popup.js](popup.js) điều phối popup và trang riêng. [content-script.js](content-script.js) đọc ngữ cảnh MyDTU.
+[popup.js](popup.js) quản lý giao diện. [content-script.js](content-script.js) đọc ngữ cảnh và giữ vòng đăng ký để giao diện có thể đóng.
 
 ```text
 init → khóa dtu-queue → một cửa sổ điều phối
@@ -87,21 +88,23 @@ init → khóa dtu-queue → một cửa sổ điều phối
 │  ├─ Thiếu thông tin → bản nháp theo tab trong storage.session
 │  ├─ Đủ thông tin → storage.local theo sinh viên, khung, năm, kỳ
 │  └─ Đang gửi khi gián đoạn → unknown khi mở lại
-└─ addCourseCodes → từ Tiện ích hoặc Nạp TXT
+├─ addCourseCodes → từ Tiện ích hoặc Nạp TXT
    ├─ syncTerm → chặn nếu khác kỳ đã xác định
    ├─ parseRegistrationTxt → kiểm tra định dạng, mã trùng và dự phòng
    ├─ Giữ lớp đã thành công hoặc cần đối chiếu
    └─ Chỉnh thứ tự, chọn dự phòng, kiểm tra lại khi hàng đợi thay đổi
+└─ Theo dõi content script qua storage; popup đóng không dừng lượt
 ```
 
 ## Đăng ký
 
 ```text
-handleRegisterAll
+popup → START_REGISTRATION → content-script.js → helper/registration.js
 ├─ Thiếu dữ liệu, sai ngữ cảnh, thiếu Captcha hoặc còn unknown → dừng
 ├─ CHECK_CAPTCHA không đạt → dừng
-└─ Lần lượt từng lớp chưa thành công → submitCourse
-   ├─ Lưu running → registerWithRetry → handleRegisterClass
+└─ Lần lượt từng lớp chưa thành công
+   ├─ navigator.locks ngăn tab MyDTU khác chạy đồng thời
+   ├─ Lưu running → mã hóa → handleRegisterClass
    │  ├─ Kiểm tra lại ngữ cảnh
    │  ├─ Temp → chỉ thử lại lỗi mạng hoặc timeout, tối đa 0–5 lần theo cài đặt
    │  └─ Temp xác nhận → AddClassProcessing → classifyResult
@@ -126,6 +129,6 @@ handleRegisterAll
 | Ưu tiên ngày và giờ | `findValidSchedules`, `compareOptions`, `hasScheduleConflict` |
 | Ngưỡng dự phòng | `findBackupsForCombo`, `setExports` và `addCourseCodes` |
 | Định dạng TXT | `buildTxtExport` và `parseRegistrationTxt` |
-| Phản hồi đăng ký | `classifyResult`, `submitCourse`, `handleRegisterAll` |
+| Phản hồi đăng ký | `classifyResult`, `runRegistration` |
 
 Chạy `node tests/review-scheduling.test.mjs` để kiểm tra nhánh tín chỉ. Xem [hướng dẫn PDF](output/pdf/DTU-Planner.pdf), [hướng dẫn sử dụng](README.md), [bảng tra lỗi](DANG_KY.md#bảng-tra-lỗi) và [so sánh với bản cũ](COMPARISON.md).

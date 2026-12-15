@@ -265,22 +265,63 @@ async function handleRegisterClass({ classRegCode, encryptedPara, context }, tim
   }
 }
 
+// The MyDTU document owns the task even when the sender disappears.
+let activeJob = null;
+let lastJob = null;
+function withRegistrationLock(fn) {
+  return navigator.locks.request("dtu-planner-registration", { ifAvailable: true }, lock => {
+    if (!lock) throw new Error("Một tab MyDTU khác đang đăng ký. Hãy đợi hoàn tất.");
+    return fn();
+  });
+}
+
+function startJob(request) {
+  if (activeJob) throw new Error("Đang đăng ký. Không gửi lại.");
+  const { id, key, context } = request;
+  if (!id || lastJob?.id === id) throw new Error("Lượt đăng ký này đã được xử lý.");
+  const job = { id, key, context };
+  job.done = withRegistrationLock(async () => {
+    const { runRegistration } = await import(chrome.runtime.getURL("helper/registration.js"));
+    return runRegistration(request, {
+      storage: chrome.storage.local,
+      check: handleCheckCaptcha,
+      register: handleRegisterClass,
+    });
+  }).catch(err => ({ ok: false, message: err.message })).finally(() => {
+    lastJob = job;
+    activeJob = null;
+  });
+  activeJob = job;
+  return job.done;
+}
+
 chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
   (async () => {
     try {
       switch (request?.type) {
+        case "START_REGISTRATION":
+          sendResponse(await startJob(request));
+          break;
+        case "GET_REGISTRATION":
+          sendResponse(activeJob && { id: activeJob.id, key: activeJob.key, context: activeJob.context });
+          break;
+        case "WAIT_REGISTRATION": {
+          const job = [activeJob, lastJob].find(item => item && item.id === request.id);
+          sendResponse(job ? await job.done : { ok: false, message: "Hãy đối chiếu kết quả trên MyDTU." });
+          break;
+        }
         case "GET_CONTEXT":
           sendResponse({ ok: true, data: extractPageContext() });
           break;
         case "LOAD_CAPTCHA":
-          sendResponse(await handleLoadCaptcha(request.classRegCode));
+          sendResponse(await withRegistrationLock(() => handleLoadCaptcha(request.classRegCode)));
           break;
         case "CHECK_CAPTCHA":
           sendResponse(await handleCheckCaptcha(request.captcha));
           break;
         case "REGISTER_CLASS": {
           const timings = {};
-          const result = await handleRegisterClass(request, timings);
+          const result = await withRegistrationLock(() => handleRegisterClass(request, timings));
           sendResponse({ ...result, timings });
           break;
         }

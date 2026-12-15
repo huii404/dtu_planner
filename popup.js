@@ -1,4 +1,4 @@
-import { encryptRegistrationPara } from "./helper/crypto.js";
+import { sanitizeBackups, queueData } from "./helper/registration.js";
 import { initToolsTab, loadToolsOptions } from "./tools.js";
 import {
   registrationChoices,
@@ -169,25 +169,14 @@ async function sendToTab(payload) {
 }
 
 async function savePrefs() {
-  for (const item of state.courses) {
-    if (!item.backup || ["running", "ok", "unknown"].includes(item.status)) continue;
-    const choice = item.options?.find((option) => option.code === item.backup);
-    if (!allowedBackup(item, choice, state.courses)) item.backup = "";
-  }
+  sanitizeBackups(state.courses);
   const key = queueKey();
   if (!key) {
     await chrome.storage.session.set({ [draftKey()]: { ...context(), courses: state.courses } });
     return;
   }
   state.key = key;
-  await chrome.storage.local.set({
-    // Server messages may contain personal data. Keep only local fields and short outcome codes.
-    [key]: state.courses.map((course) => {
-      const data = { ...course };
-      delete data.message;
-      return data;
-    }),
-  });
+  await chrome.storage.local.set({ [key]: queueData(state.courses) });
 }
 
 async function mergeDraft(courses) {
@@ -220,8 +209,13 @@ async function syncTerm(term) {
   }
 }
 
+let pendingSave;
 function saveChanges() {
-  savePrefs().catch((err) => showBanner("error", err.message));
+  const write = savePrefs();
+  pendingSave = write;
+  write.then(() => {
+    if (pendingSave === write) pendingSave = null;
+  }, err => showBanner("error", err.message));
 }
 
 function sortBySlots() {
@@ -260,6 +254,11 @@ function resetUnknownCourses() {
 function renderCourses() {
   const done = state.courses.filter((item) => item.status === "ok").length;
   el("progress").textContent = "Đã đăng ký " + done + "/" + state.courses.length;
+  renderHistory();
+}
+
+function renderHistory() {
+  if (!el("history-panel").open) return;
   el("history").textContent =
     state.courses
       .flatMap((item) => item.history || [])
@@ -393,68 +392,49 @@ async function loadCaptcha() {
   }
 }
 
-// [QUAN TRỌNG] Thứ tự trường trong chuỗi mã hóa `plain` phải khớp chính xác API AddClassProcessing của MyDTU:
-// classRegCode, yearId, semesterId, studentId, curriculumId, captcha
-async function registerWithRetry(course, params, maxRetries, stages) {
-  const plain = [
-    course.code,
-    params.yearId,
-    params.semesterId,
-    params.studentId,
-    params.curriculumId,
-    params.captcha,
-  ].join(",");
-
-  const encryptedPara = await encryptRegistrationPara(plain);
-
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const res = await sendToTab({
-        type: "REGISTER_CLASS",
-        classRegCode: course.code,
-        encryptedPara,
-        context: context(),
-      });
-      if (!res?.kind) return { kind: "unknown", message: "Cần tải lại tab MyDTU." };
-      if (res.timings?.temp != null) stages.push("Temp " + res.timings.temp + " ms");
-      if (res.timings?.add != null) stages.push("Add " + res.timings.add + " ms");
-      if (res.kind !== "temp" || !res.retryable || attempt >= maxRetries) return res;
-      await new Promise((resolve) => setTimeout(resolve, 400));
-    } catch (err) {
-      return { kind: "unknown", message: err.message };
-    }
+// Only observe storage. Closing this UI must never cancel or restart the batch.
+async function observeRegistration(request) {
+  lockForm(true);
+  const key = state.key;
+  function progress(courses, initial = false) {
+    state.courses = courses;
+    const current = courses.find(c => c.status === "running");
+    if (initial || !current) renderCourses();
+    showBanner("warn", (current ? "Đang gửi " + current.code : "Đang đăng ký") +
+      ". Có thể đóng popup. Giữ tab MyDTU mở và không tải lại.");
   }
-}
-
-async function submitCourse(course, params, maxRetries, original = null) {
-  course.status = "running";
-  course.message = "Đang gửi...";
-  renderCourses();
-  await savePrefs();
-  const start = Date.now();
-  const stages = [];
-  const result = await registerWithRetry(course, params, maxRetries, stages);
-  const time = Date.now();
-  course.history = [
-    ...(course.history || []),
-    { time, code: course.code, kind: result.kind, ms: time - start, stages },
-  ].slice(-20);
-  course.status = result.ok ? "ok" : result.kind === "unknown" ? "unknown" : "err";
-  course.message = result.message;
-  if (original) {
-    if (result.ok || result.kind === "unknown") {
-      // Reconciliation must target the code actually sent.
-      course.options = [];
-      course.backup = "";
+  function changed(changes, area) {
+    if (area === "local" && changes[key]?.newValue) progress(changes[key].newValue);
+  }
+  chrome.storage.onChanged.addListener(changed);
+  let result;
+  try {
+    if (request.type === "START_REGISTRATION") {
+      if (pendingSave) await pendingSave;
+      showBanner("warn", "Đang chuyển hàng đợi sang tab MyDTU…");
     } else {
-      const { history, message } = course;
-      Object.assign(course, original, { history, message });
-      course.status = ["rejected", "full"].includes(result.kind) ? "err" : "pending";
+      progress((await chrome.storage.local.get(key))[key] || [], true);
     }
+    result = await sendToTab(request);
+  } catch (err) {
+    result = { ok: false, message: err.message };
+  } finally {
+    chrome.storage.onChanged.removeListener(changed);
   }
-  await savePrefs();
-  renderCourses();
-  return result;
+  try {
+    const saved = (await chrome.storage.local.get(key))[key] || [];
+    state.courses = saved.map(c => c.status === "running" ? { ...c, status: "unknown" } : c);
+  } catch (err) {
+    showBanner("error", "Không đọc được kết quả. Hãy mở lại popup và đối chiếu MyDTU. " + err.message);
+    return;
+  }
+  lockForm(false);
+  if (result?.kind === "captcha") {
+    await loadCaptcha();
+    if (el("img-captcha").getAttribute("src")) showBanner("warn", "Nhập lại Captcha để tiếp tục.");
+  } else {
+    showBanner(result?.ok ? "success" : "warn", result?.message || "Hãy đối chiếu kết quả trên MyDTU.");
+  }
 }
 
 async function handleRegisterAll() {
@@ -497,59 +477,11 @@ async function handleRegisterAll() {
     return;
   }
 
-  lockForm(true);
-  let refresh = false;
-  try {
-    const check = await sendToTab({ type: "CHECK_CAPTCHA", captcha });
-    if (!check?.ok) {
-      refresh = check?.kind === "captcha";
-      if (!refresh) showBanner("error", check?.message || "Không kiểm tra được Captcha.");
-      return;
-    }
-
-    let successCount = 0;
-    for (const course of pendingCourses) {
-      const params = { studentId, curriculumId, yearId, semesterId, captcha };
-      let result = await submitCourse(course, params, maxRetries);
-      if (result.kind === "full" && course.backup) {
-        const choice = course.options.find((option) => option.code === course.backup);
-        if (allowedBackup(course, choice, state.courses)) {
-          const original = { ...course };
-          Object.assign(course, choice);
-          result = await submitCourse(course, params, maxRetries, original);
-        } else {
-          course.message += " Không đổi lớp vì trùng hoặc thiếu lịch.";
-        }
-      }
-      if (result.ok) successCount++;
-      renderCourses();
-      if (!result.ok && !["rejected", "full"].includes(result.kind)) {
-        refresh = result.kind === "captcha";
-        showBanner("warn", "Đã dừng ở " + course.code + ". " + result.message);
-        return;
-      }
-    }
-
-    if (successCount === pendingCourses.length) {
-      showBanner("success", `Đăng ký thành công ${successCount}/${pendingCourses.length} môn.`);
-    } else {
-      showBanner("warn", `Hoàn tất: ${successCount}/${pendingCourses.length} môn thành công.`);
-    }
-  } catch (err) {
-    showBanner("error", err.message);
-  } finally {
-    for (const course of pendingCourses) {
-      if (course.status === "running") {
-        course.status = "unknown";
-        course.message = "Cần đối chiếu trên MyDTU";
-      }
-    }
-    lockForm(false);
-    if (refresh) {
-      await loadCaptcha();
-      if (el("img-captcha").getAttribute("src")) showBanner("warn", "Nhập lại Captcha để tiếp tục.");
-    }
-  }
+  await observeRegistration({
+    type: "START_REGISTRATION", id: crypto.randomUUID(), key: state.key,
+    context: context(), captcha, maxRetries,
+    codes: state.courses.map(c => c.code.toUpperCase()),
+  });
 }
 
 function setupTabs() {
@@ -592,13 +524,23 @@ async function openDashboard() {
 
 async function init(params = new URLSearchParams()) {
   setupTabs();
-  const source = params.get("source");
+  const previousTab = (await chrome.storage.session.get("registrationTab")).registrationTab;
+  let active;
+  if (previousTab) {
+    try {
+      const job = await chrome.tabs.sendMessage(previousTab, { type: "GET_REGISTRATION" });
+      if (job?.id && job.key && job.context) active = job;
+    } catch {
+      // A closed or reloaded source tab leaves running entries for reconciliation.
+    }
+  }
+  const source = active ? previousTab : params.get("source");
   const tab = source
     ? await chrome.tabs.get(Number(source))
     : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   const handoff = params.get("handoff");
   let previous;
-  if (source) {
+  if (params.has("source")) {
     document.body.classList.add("dashboard");
     el("dashboard").classList.add("hidden");
     if (handoff) {
@@ -659,7 +601,17 @@ async function init(params = new URLSearchParams()) {
       showBanner("warn", err.message);
     }
   }
-  await restoreQueue(true);
+  if (active) {
+    state.detected = active.context;
+    state.key = active.key;
+    el("year-id").value = active.context.yearid;
+    el("semester-id").value = active.context.semesterid;
+    void observeRegistration({ type: "WAIT_REGISTRATION", id: active.id });
+  } else {
+    // Remember the source before enabling Start so dispatch needs no session write.
+    if (state.isDtu) await chrome.storage.session.set({ registrationTab: state.tabId });
+    await restoreQueue(true);
+  }
   el("restore-draft").addEventListener("click", async () => {
     if (!state.savedDraft || state.isBusy) return;
     lockForm(true);
@@ -697,7 +649,7 @@ async function init(params = new URLSearchParams()) {
       else if (pageTerm.year && pageTerm.semester) await syncTerm(pageTerm);
       const plan = parsed?.rows;
       const codes = plan ? plan.map((row) => row.code).join(",") : text.replace(/^\uFEFF/, "");
-      if (state.courses.length > 0 && state.courses.every((c) => c.status !== "ok")) {
+      if (state.courses.length > 0 && state.courses.every((c) => !["ok", "unknown"].includes(c.status))) {
         state.courses = [];
       }
       const added = addCourseCodes(codes, plan);
@@ -727,6 +679,7 @@ async function init(params = new URLSearchParams()) {
   });
   el("btn-load-captcha").addEventListener("click", loadCaptcha);
   el("btn-register-all").addEventListener("click", handleRegisterAll);
+  el("history-panel").addEventListener("toggle", renderHistory);
 
   initToolsTab({
     showBanner,
